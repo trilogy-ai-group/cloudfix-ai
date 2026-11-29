@@ -23,7 +23,7 @@ Follow the six stages in order. This file gives the sequence; the exact rule tex
 - `references/collection.md`: stage 2, always. S3 and CloudWatch reads, paging, errors and metric reduction.
 - `references/checks.md`: stage 3, always. The twelve ordered checks and their control flow.
 - `references/costing.md`: stage 4. Metric coverage, the fee function and the savings figure.
-- `references/assessment-guide.md`: stage 1, always, then with `references/assessment-v1.schema.json` at stage 6. The saved result and the customer report.
+- `references/assessment-guide.md`: stage 1, always, then with `references/assessment-v1.schema.json` at stage 5. The saved result and the customer report.
 - `references/change-proposal.md`: only when the user asks for a change proposal.
 - `references/native-projection.md`: only when the user explicitly asks for a replay packet or output in the finder's native shape.
 
@@ -112,9 +112,9 @@ Keep per row, for stage 6: the economic row, the saved fee estimate when coverag
 
 ## 5. Verify
 
-Write the draft `assessment.json` before this stage. The self-check reads that draft and the saved evidence; stage 6 saves the checked file and writes the customer report from it.
+Write the draft `assessment.json` before this stage; stage 6 saves the checked file and writes the customer report from it.
 
-Check coverage, finder arithmetic, totals and evidence retrieval once using the available tools. Validate `assessment.json` against the schema if a validator is already available; otherwise check the required fields by hand and say so. Never install one. A short script that checks the draft's required fields, fixed values and date-times against the guide counts as that check; say that it was not a full schema validation. Record the method, and what was and was not checked, in `verification`. Independent review is optional; do not require a reviewer subagent or label self-checks independent.
+Run one self-check, as listed below. Validate `assessment.json` against the schema if a validator is already available; otherwise check the required fields by hand and say so. Never install one. The top level holds `schema_version`, `findings`, `issues`, `execution_status` and the objects `skill`, `run`, `scope`, `coverage`, `totals` and `verification`. A short script that checks the draft's required fields, fixed values and date-times against the guide counts as that check; say that it was not a full schema validation. Record the method, and what was and was not checked, in `verification`. Independent review is optional; do not require a reviewer subagent or label self-checks independent.
 
 The self-check reads the saved files themselves, not filenames or a summary:
 
@@ -127,7 +127,7 @@ It makes no AWS calls and never injects handpicked outputs to match an expected 
 
 ## 6. Report and hand off
 
-Save `assessment.json` exactly as `references/assessment-guide.md` describes, valid against `references/assessment-v1.schema.json`, then give the customer the report it lays out.
+Save `assessment.json` exactly as `references/assessment-guide.md` describes, then give the customer the report it lays out.
 
 Beyond a handful of rows, produce `assessment.json` and the report tables with a short script over the saved evidence, using the references' calculator functions. The skill still bundles no executable.
 
