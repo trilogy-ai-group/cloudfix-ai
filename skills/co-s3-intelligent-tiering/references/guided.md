@@ -114,7 +114,7 @@ Keep per row, for stage 6: the economic row, the saved fee estimate when coverag
 
 Write the draft `assessment.json` before this stage; stage 6 saves the checked file and writes the customer report from it.
 
-Run one self-check, as listed below. Validate `assessment.json` against the schema if a validator is already available; otherwise check the required fields by hand and say so. Never install one. The top level holds `schema_version`, `findings`, `issues`, `execution_status` and the objects `skill`, `run`, `scope`, `coverage`, `totals` and `verification`. A short script that checks the draft's required fields, fixed values and date-times against the guide counts as that check; say that it was not a full schema validation. Record the method, and what was and was not checked, in `verification`. Independent review is optional; do not require a reviewer subagent or label self-checks independent.
+Run one self-check, as listed below. Validate `assessment.json` against the schema if a validator is already available; otherwise check the required fields by hand and say so. Never install one. The top level holds at least `schema_version`, `findings`, `issues`, `execution_status` and the objects `skill`, `run`, `scope`, `coverage`, `totals` and `verification`. A short script that checks the draft's required fields, fixed values and date-times against the guide counts as that check; say that it was not a full schema validation. Record the method, and what was and was not checked, in `verification`. Independent review is optional; do not require a reviewer subagent or label self-checks independent.
 
 The self-check reads the saved files themselves, not filenames or a summary:
 

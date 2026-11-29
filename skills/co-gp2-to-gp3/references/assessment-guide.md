@@ -101,7 +101,7 @@ State these run-wide `qualifications` whenever they apply:
 Special outcomes:
 
 - **Empty inventory.** A completed, fully paginated inventory with no gp2 volumes is `complete` with no findings, `discovered_count` and `assessed_count` 0 and a null total.
-- **Billing unavailable.** No billed savings are calculated. A volume already rejected by a completed check stays `not_recommended`. Every other volume has `costs.status` `not_calculated` and is covered by one issue at stage `costing` whose `request` names the Cost Explorer read to repeat. When that read was denied, failed or returned invalid data, those volumes are `error` with a `read_error` issue. When it completed but returned no scoped GP2 usage type or no positive usable usage, they are `needs_evidence` with a `missing_evidence` issue. The run is `partial`. Keep the public baselines in the evidence, not as savings.
+- **Billing unavailable.** No billed savings are calculated. A volume already rejected by a completed check stays `not_recommended`. Every other volume has `costs.status` `not_calculated` and is covered by one issue at stage `costing` whose `request` names the Cost Explorer read to repeat. When that read was denied, failed or returned invalid data, those volumes are `error` with a `read_error` issue. When it completed but returned no scoped GP2 usage type or no positive usable usage, they are `needs_evidence` with a `missing_evidence` issue. The run is `partial` when such a volume exists; otherwise `complete`. Keep the public baselines in the evidence, not as savings.
 - **Run stopped early.** A `failed` run has unknown counts null and no invented rows. What each read gives when it is denied or fails, and when recorded evidence does not supply it:
 
   | Read | Denied or failed | Not supplied |
@@ -111,7 +111,7 @@ Special outcomes:
   | Volume inventory | `failed`, no rows, `read_error` at `collection` | `partial`, no rows, `missing_evidence` at `collection` |
   | Volume read by ID | `failed`, no rows, `read_error` at `collection` | `partial`; a returned volume that a completed check rejects stays `not_recommended` (rule 1), every other volume is `needs_evidence`, returned or not, until the missing page is read; `missing_evidence` at `collection` |
   | Instance read | `failed`, no rows, `read_error` at `collection` | `partial`, the volumes attached to the unread instances are `needs_evidence`, `missing_evidence` at `collection` |
-  | Cost Explorer | `partial`, `error` rows, `read_error` at `costing` | `partial`, `needs_evidence` rows, `missing_evidence` at `costing` |
+  | Cost Explorer | `partial` when a volume is not already rejected: `error` rows, `read_error` at `costing` | `partial` when a volume is not already rejected: `needs_evidence` rows, `missing_evidence` at `costing` |
 
   In every `partial` case a volume that a completed check already rejected stays `not_recommended`.
 
