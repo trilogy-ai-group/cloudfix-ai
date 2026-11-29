@@ -18,7 +18,7 @@ Follow the six stages in order. Read each reference only at the step that names 
 - `references/checks.md`: stage 3, before evaluating the first distribution. Control flow, the rule 3 counting procedure, rule 4 and what each kind of failed read means.
 - `references/historical-cost-illustration.md`: only when the customer asks for the historical cost illustration or for billing or supplied economics.
 - `references/assessment-guide.md`: stage 1, always. Fixed values, field meanings, the decision table, a filled example and the report layout.
-- `references/native-projection.md`: only when the customer explicitly asks for the native-shaped projection, legacy per-resource fields or a replay packet.
+- `references/native-projection.md`: only when the customer explicitly asks for it (stage 6).
 
 Every run produces the saved raw evidence files, `assessment.json` and the customer report; nothing else is required.
 
@@ -105,18 +105,18 @@ When the customer asked for the historical cost illustration or priced economics
 
 ## 5. Verify
 
-Write the draft `assessment.json` first, then run one self-check over it and the saved files. Stage 6 saves the checked file and writes the report from it.
+Write the draft `assessment.json` first, then run one self-check over it and the saved files.
 
 - **Coverage:** every requested or discovered distribution has exactly one finding or is listed in `coverage.unassessed_ids`; the counts agree; every page, attempt and unknown is accounted for.
 - **Check results:** recount rule 3 from the saved configuration and policies for every finding. Confirm the check order, the fail-fast and ordinary control flow, and that nothing unobserved is recorded as `pass`. When amounts exist, recompute the source predicates, the frozen `date_trunc` window, the independent rounding of `estimated_savings` and the deliberate zero-final-versus-CUR-estimate distinction.
-- **Schema:** validate the draft against `references/assessment-v1.schema.json` with a validator already available; never install one. Otherwise check the required top-level fields (`skill`, `run`, `scope` and `coverage` are objects), fixed values and date-times against the guide, by hand or with a short script, and say that it was not a full schema validation.
+- **Schema:** validate the draft against `references/assessment-v1.schema.json` with a validator already available; never install one. Otherwise check the required fields, fixed values and date-times against the guide, by hand or with a short script, and say that it was not a full schema validation. The top level holds `schema_version`, `findings`, `issues`, `execution_status` and the objects `skill`, `run`, `scope`, `coverage`, `totals` and `verification`.
 - **Evidence:** open every `evidence_refs` entry and confirm it resolves to a complete saved record.
 
 The self-check performs no live AWS calls or resource writes. Never repair output to match an expected answer. Record `verification.method:"self_check"` and a `summary` of what was and was not checked; problems found become `issues`, without a cap. A later material change needs the self-check again. Independent review is optional; do not require a reviewer subagent or label self-checks independent. Record `independent_review` only when a separate reviewer actually examined the saved evidence, and never claim a review that did not happen.
 
 ## 6. Report and hand off
 
-Save `assessment.json` as `references/assessment-guide.md` describes, then give the customer the report it lays out. Explain the zero-final-versus-CUR-estimate distinction wherever savings are presented. `execution_status` is always `not_executed`. Offer the next step: show each recommended distribution's change (`Compress` true on the named behaviors) as a technical recommendation, never a saving, and ask whether to prepare the proposal below (a pull request or a handoff to whoever holds write access). On a long run, report progress and elapsed time.
+Save the checked `assessment.json` as `references/assessment-guide.md` describes, then give the customer the report it lays out. Explain the zero-final-versus-CUR-estimate distinction wherever savings are presented. `execution_status` is always `not_executed`. Offer the next step: show each recommended distribution's change (`Compress` true on the named behaviors) as a technical recommendation, never a saving, and ask whether to prepare the proposal below (a pull request or a handoff to whoever holds write access). On a long run, report progress and elapsed time.
 
 Beyond a handful of distributions, produce `assessment.json` and the report tables with a short script over the saved evidence.
 
