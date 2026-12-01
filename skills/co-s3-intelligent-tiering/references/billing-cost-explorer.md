@@ -70,7 +70,7 @@ Read this in stage 2 of `guided.md` when the pricing mode is `billing` and the c
 
 In both cases the run is `partial`, and a bucket that a completed check rejected stays `not_recommended`.
 
-**Conditional request.** Public prices may replace billed costs only when the customer's own request allows it, in words such as "use billed costs if possible, otherwise public prices". A plain billed-cost request, an unstated basis or your own judgment is not that permission. With it:
+**Conditional request.** Public prices may replace billed costs only when the customer allowed it: a yes to the question of the defaults confirmation, "may list prices stand in when billing fails or gives no usable rate?", or the customer's own request in words such as "use billed costs if possible, otherwise public prices". A plain billed-cost request, an unstated basis or your own judgment is not that permission. With it:
 
 1. Try Cost Explorer exactly as above.
 2. If it produces every rate the buckets need, the result is the ordinary `billing` result.

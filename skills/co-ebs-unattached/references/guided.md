@@ -42,7 +42,7 @@ If the harness keeps a local profile file, such as `.claude/skills/_profile.json
 
 - Choose `supplied-native-resource` for a trusted supplied annual cost, `cur` for the existing CUR recipe, `public-price-model` when the user chooses a no-CUR public estimate, or `technical-only` when pricing is unavailable or not wanted.
 - A request for billed costs is `cost-explorer` by default: a CUR cannot be assumed, so `references/billing-cost-explorer.md` derives account-and-region effective rates from Cost Explorer. Use `cur` only when the customer supplies a CUR table.
-- Never change a requested basis after a read failure. Only a conditional request in the customer's own words, such as “billed costs if possible, otherwise public prices”, allows a fallback to public prices; `references/billing-cost-explorer.md` holds its procedure.
+- Never change a requested basis after a read failure. Only the customer's consent allows a fallback to public prices: a yes to the question of the defaults confirmation, “may list prices stand in when billing fails or gives no usable rate?”, or the same asked in advance, such as “billed costs if possible, otherwise public prices”; `references/billing-cost-explorer.md` holds its procedure.
 - Preserve trusted supplied annualCost; a comparison uses a separate object, never replacement input.
 
 Save the mode as `scope.pricing_mode`: `supplied-native-resource` is `supplied`, `cost-explorer` and `cur` are `billing`, `public-price-model` is `public_prices` and `technical-only` is `technical_only`. `economicsMode` is the economics mode, the finer recorded method; the pricing mode itself is named by its `scope.pricing_mode` value.
@@ -91,7 +91,7 @@ Read `references/costing.md` now, in every pricing mode. In `public_prices` mode
 
 - Execute arithmetic and date comparisons with an available calculator/runtime; preserve expressions, inputs and unrounded results. If computation is unavailable, report the limitation instead of estimating in prose.
 - Save every calculation's inputs, expressions and unrounded results in `evidence/calculations.json`.
-- Unknown amounts stay unknown. Never substitute list prices for a failed billing request.
+- Unknown amounts stay unknown. Never substitute list prices for a failed billing request unless the customer allowed that fallback (stage 1).
 - Complete rules 7 and 8 on the calculated amounts.
 
 Then set each volume's `decision`, `costs` and, for a recommended volume, `recommendation` as `references/assessment-guide.md` describes, and draft `assessment.json`.

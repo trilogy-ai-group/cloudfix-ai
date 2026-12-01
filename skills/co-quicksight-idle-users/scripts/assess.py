@@ -16,12 +16,13 @@ import traceback
 from decimal import Decimal, ROUND_HALF_UP
 
 # Skill constants the shared skeleton reads.
-MODE_FLAG, PRICING_MODES = "--pricing-mode", ("technical_only", "supplied", "billing")
+MODE_FLAG, PRICING_MODES = "--pricing-mode", ("technical_only", "supplied", "billing", "public_prices")
 RESOURCE_NOUN, EMPTY_INVENTORY_NOUN = "user", "QuickSight users"
 REPORT_FOOTER = "Nothing was executed; these are estimates, not realized savings. Results: `assessment.json`; evidence: `evidence/`."
 ALLOWED_READS = frozenset({("sts", "GetCallerIdentity"), ("ec2", "DescribeRegions"), ("quicksight", "ListUsers"), ("quicksight", "ListTagsForResource"),
                            ("quicksight", "SearchAnalyses"), ("quicksight", "SearchDashboards"), ("quicksight", "SearchDataSets"), ("quicksight", "SearchDataSources"),
-                           ("cloudtrail", "LookupEvents"), ("ce", "GetDimensionValues"), ("ce", "GetCostAndUsage")})  # the finder's assessment reads; aws() refuses anything else
+                           ("cloudtrail", "LookupEvents"), ("ce", "GetDimensionValues"), ("ce", "GetCostAndUsage"),
+                           ("quicksight", "DescribeAccountSubscription"), ("pricing", "GetProducts")})  # the finder's assessment reads; aws() refuses anything else
 
 # --- shared skeleton (identical in every CloudFix skill script) ---
 # Reads the skill constants declared above it (MODE_FLAG, PRICING_MODES, RESOURCE_NOUN, EMPTY_INVENTORY_NOUN, REPORT_FOOTER, ALLOWED_READS)
@@ -381,7 +382,10 @@ CHECK_NAMES = ("RecommendationFinalized", "ResourceExists", "ValidateUserRole", 
 ALLOWED_ROLES = ("AUTHOR", "ADMIN", "AUTHOR_PRO", "ADMIN_PRO", "READER_PRO")
 KIND_BY_ROLE = {"AUTHOR": "author", "ADMIN": "author", "AUTHOR_PRO": "author_pro", "ADMIN_PRO": "author_pro", "READER_PRO": "reader_pro"}
 DEFAULT_CONFIGURATION, IDLE_DAYS_RANGE = {"daysForIdleUser": 30, "protectedUsersPattern": None, "minimalSavings": 0}, (15, 90)
-BASIS_BY_MODE = {"supplied": "caller_supplied", "billing": "account_effective_rate"}
+BASIS_BY_MODE = {"supplied": "caller_supplied", "billing": "account_effective_rate", "public_prices": "public_price"}
+# public-pricing.md: the Pricing product of each subscription kind at the Enterprise edition, monthly plan. The author product is global; the Pro products are per region.
+PUBLIC_QUERIES = {"author": {"usagetype": "QS-User-Enterprise-Month"}, "author_pro": {"group": "Author Pro Subscription", "usageGroup": "Paid"},
+                  "reader_pro": {"group": "Reader Pro Subscription", "usageGroup": "Paid"}}
 OPT_OUT_TAG, SOURCES = "cloudfix:dontFixIt", ("quicksight.amazonaws.com", "signin.amazonaws.com")
 SIGN_IN_URL, PACING_SECONDS = "https://%s.quicksight.aws.amazon.com/sn/start", 0.5
 THROTTLED, RETRY_DELAYS = ("ThrottlingException", "Throttling", "TooManyRequestsException", "RequestLimitExceeded"), (1, 2, 4)
@@ -403,6 +407,7 @@ ASSET_SEARCHES = (("analyses", "SearchAnalyses", "QUICKSIGHT_USER", "AnalysisSum
 
 def add_skill_arguments(parser):
     parser.add_argument("--billing-profile", help="AWS CLI profile for Cost Explorer (default: --profile)")
+    parser.add_argument("--allow-public-fallback", action="store_true", help="the customer accepts list-price estimates if the billing read fails or gives no usable rate")
     parser.add_argument("--user-arn", action="append", help="assess this QuickSight user ARN (repeatable); default: every user in the default namespace")
     parser.add_argument("--days-for-idle-user", type=int, help="idle window in days, 15 to 90; default 30")
     parser.add_argument("--protected-users-pattern", help="case-insensitive regular expression; a matching UserName is never recommended")
@@ -646,13 +651,13 @@ def cost_explorer_rates(evidence, account, as_of, profile):
     common = [{"Dimensions": {"Key": "LINKED_ACCOUNT", "Values": [account]}}, {"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Usage"]}}]
     identity, position = evidence.read("cost-explorer", "sts", "GetCallerIdentity", {}, "us-east-1", profile)
     if identity is None or "error" in identity:
-        return None, dict({"kind": "read_error" if identity else "missing_evidence", "message": "The Cost Explorer caller identity could not be verified.",
+        return None, dict({"kind": "read_error" if identity else "missing_evidence", "unread": identity is None, "message": "The Cost Explorer caller identity could not be verified.",
                            "request": {"kind": "aws_read", "name": "GetCallerIdentity", "service": "sts", "region": "us-east-1", "parameters": {}}},
                           **({"error": identity["error"], "ref": evidence.ref("cost-explorer", position)} if identity else {}))
 
     def paged(operation, params):
         records, failure = evidence.pages("cost-explorer", "ce", operation, params, "us-east-1", profile, token="NextPageToken")
-        return records, failure and dict({"kind": "read_error" if "error" in failure else "missing_evidence", "message": operation + " did not complete.",
+        return records, failure and dict({"kind": "read_error" if "error" in failure else "missing_evidence", "unread": "missing" in failure, "message": operation + " did not complete.",
                                           "request": failure.get("missing") or {"kind": "aws_read", "name": operation, "service": "ce", "region": "us-east-1", "parameters": params}},
                                          **({"error": failure["error"], "ref": failure["ref"]} if "error" in failure else {}))
     period = {"TimePeriod": {"Start": start, "End": end}}
@@ -743,6 +748,45 @@ def cost_explorer_rates(evidence, account, as_of, profile):
                         "request": {"kind": "aws_read", "name": "GetCostAndUsage", "service": "ce", "region": "us-east-1", "parameters": records[0][0]["input"]}}  # the first page's request holds no page token
     return result, None
 
+def public_rates(evidence, account, region, kinds, profile):
+    """public-pricing.md: the account's edition, then the monthly list rate per subscription kind. Returns (result, failure) as collect_cost_explorer does."""
+    def read(service, operation, params, where):  # every page: one product per kind is only established once no page is left
+        records, fault = evidence.pages("public-prices", service, operation, params, where, profile)
+        request = {"kind": "aws_read", "name": operation, "service": service, "region": where, "parameters": params}
+        return records, fault and dict({"kind": "missing_evidence" if "missing" in fault else "read_error", "message": operation + " did not complete.", "request": fault.get("missing") or request},
+                                       **({"error": fault["error"], "ref": fault["ref"]} if "error" in fault else {}))
+    params = {"AwsAccountId": account}
+    records, failure = read("quicksight", "DescribeAccountSubscription", params, region)
+    if failure:
+        return None, failure
+    info = records[-1][0]["output"].get("AccountInfo")
+    result = {"edition": info.get("Edition") if isinstance(info, dict) else None, "kinds": {}}
+    if not isinstance(result["edition"], str) or not result["edition"]:  # an answer without an edition is a failed read, not an edition that has no rate
+        return None, {"kind": "calculation_error", "message": "DescribeAccountSubscription returned no AccountInfo.Edition.", "ref": evidence.ref("public-prices", records[-1][1]),
+                      "request": {"kind": "aws_read", "name": "DescribeAccountSubscription", "service": "quicksight", "region": region, "parameters": params}}
+    if result["edition"] != "ENTERPRISE":  # ponytail: Standard needs the plan (monthly or annual) and ENTERPRISE_AND_Q its own products; neither is readable, so no rate is quoted
+        return result, None
+    for kind in kinds:
+        fields = dict(PUBLIC_QUERIES[kind], **({} if kind == "author" else {"regionCode": region}))
+        records, failure = read("pricing", "GetProducts", {"ServiceCode": "AmazonQuickSight", "Filters": [{"Type": "TERM_MATCH", "Field": field, "Value": value} for field, value in fields.items()]}, "us-east-1")
+        if failure:
+            return result, failure
+        try:  # a PriceList of another shape is a failed lookup, not "no price"
+            if not all(isinstance(record["output"].get("PriceList"), list) for record, _ in records):
+                raise TypeError("PriceList is not a list")
+            items = [(json.loads(text) if isinstance(text, str) else text, position) for record, position in records for text in record["output"]["PriceList"]]
+            found = [(dimension["pricePerUnit"]["USD"], item["product"]["sku"], position) for item, position in items
+                     for term in item["terms"].get("OnDemand", {}).values() for dimension in term["priceDimensions"].values() if dimension["unit"] == "User"]
+            if not all(isinstance(usd, str) for usd, _, _ in found):  # AWS sends the price as a string; float(True) would quote 1 USD
+                raise TypeError("a pricePerUnit.USD value is not a string")
+            prices = [(float(usd), sku, position) for usd, sku, position in found]
+        except (AttributeError, KeyError, TypeError, ValueError) as fault:
+            return result, {"kind": "calculation_error", "message": "GetProducts returned a PriceList that could not be read: %s: %s." % (type(fault).__name__, fault), "ref": evidence.ref("public-prices", records[-1][1])}
+        if len(items) == 1 and len(prices) == 1 and math.isfinite(prices[0][0]) and prices[0][0] > 0:  # no product, a second product of any unit or term, or a zero price establishes no rate: the row needs evidence
+            result["kinds"][kind] = {"monthlyUnitRate": prices[0][0], "annualCostPerUser": prices[0][0] * 12, "expression": "monthlyUnitRate * 1 * 12",
+                                     "sku": prices[0][1], "evidence_ref": evidence.ref("public-prices", prices[0][2])}
+    return result, None
+
 def run(args):
     out_dir, issues, qualifications = args.out, [], []
     if args.replay:
@@ -762,7 +806,7 @@ def run(args):
         metadata = {"finderId": FINDER_ID, "accountId": args.account, "region": args.region, "asOf": iso_js(parse_time(args.as_of) if args.as_of else datetime.datetime.now(datetime.timezone.utc)),
                     "evaluation_timezone": "UTC", "configuration": configuration, "run_classification": "standard", "experiment": None,
                     "configuration_overrides": {key: value for key, value in configuration.items() if value != DEFAULT_CONFIGURATION[key]}}
-        request = {"pricing_mode": args.pricing_mode, "resource_ids": args.user_arn, "profile": args.profile, "billing_profile": args.billing_profile}
+        request = {"pricing_mode": args.pricing_mode, "resource_ids": args.user_arn, "profile": args.profile, "billing_profile": args.billing_profile, "allow_public_fallback": args.allow_public_fallback}
         evidence.files["run-metadata"] = {"run_metadata": metadata, "request": request}
         if args.pricing_mode == "supplied":
             if not args.costs:
@@ -1001,19 +1045,53 @@ def run(args):
     supplied = evidence.files.get("supplied-costs") if pricing_mode == "supplied" else None
     supplied_rows = {row["resourceId"]: row for row in (supplied or {}).get("resources", [])}
     billing = billing_failure = None
+    # A quote says that the user is otherwise eligible: no check before the cost left an issue, every tag and asset read is there, and the
+    # opt-out passes as in DontFixItOptOut (every opt-out value is the empty string). An unknown check or opt-out gets no quote.
+    quotable = [arn for arn in standing if not (rows[arn]["needs"] or rows[arn]["errors"] or reads[arn]["errors"] or reads[arn]["missing"])
+                and all(tag.get("Value") == "" for tag in reads[arn]["tags"] if tag.get("Key") == OPT_OUT_TAG)]
+    quote_kinds = sorted({KIND_BY_ROLE[by_arn[arn]["Role"]] for arn in quotable}) if pricing_mode == "public_prices" else []
+    fallback = None
     if pricing_mode == "billing" and any(by_arn.get(arn, {}).get("Role") in ALLOWED_ROLES for arn in scope_ids):
         billing, billing_failure = collect_cost_explorer(evidence, account, as_of, request.get("billing_profile") or profile)
         assessment["details"]["billing_method"] = "cost_explorer"
-        if billing_failure and billing_failure["kind"] != "missing_evidence":
-            detail = (" %s: %s" % (billing_failure["error"]["code"], billing_failure["error"]["message"])) if billing_failure.get("error") else ""
+        detail = (" %s: %s." % (billing_failure["error"]["code"], str(billing_failure["error"]["message"]).rstrip("."))) if (billing_failure or {}).get("error") else ""
+        # The customer accepted list-price estimates: per user without a billed rate, never for the run, and every billed amount stays as it is.
+        if request.get("allow_public_fallback") and not (billing_failure or {}).get("unread"):  # a read that a replay folder does not hold is the next read, not a reason to quote
+            quote_kinds = sorted({KIND_BY_ROLE[by_arn[arn]["Role"]] for arn in quotable} - set((billing or {}).get("kinds", {})))
+        if quote_kinds:
+            fallback = billing_failure["message"] + detail if billing_failure else "Cost Explorer gave no usable rate for the %s kind." % " and ".join(quote_kinds)
+            issues.append({"kind": "qualification", "stage": "costing", "resource_id": None, "message": "Cost Explorer produced no usable rate: " + fallback,
+                           "evidence_refs": [billing_failure["ref"]] if (billing_failure or {}).get("ref") else ["evidence/cost-explorer.json"] if "cost-explorer" in evidence.files else []})
+            if billing_failure:
+                billing = billing_failure = None
+        elif billing_failure and billing_failure["kind"] != "missing_evidence":
             issues.append(dict({"kind": billing_failure["kind"], "stage": "collection" if billing_failure["kind"] == "read_error" else "costing", "resource_id": None,
-                                "message": "Cost Explorer gave no rate: " + billing_failure["message"] + detail + " No public price replaces a billed cost; a separate public_prices run is one possible next request.",
+                                "message": "Cost Explorer gave no rate: " + billing_failure["message"] + detail + (" The amounts stay unpriced." if request.get("allow_public_fallback") else
+                                                                                                                  " The amounts stay unpriced; with the customer's consent, a run with --allow-public-fallback adds a conditional list-price quote for each user without a billed rate."),
                                 "request": billing_failure.get("request") or {"kind": "aws_read", "name": "GetCostAndUsage", "service": "ce", "region": "us-east-1"}},
                                **({"evidence_refs": [billing_failure["ref"]]} if billing_failure.get("ref") else {})))
+    public = price_failure = None
+    if quote_kinds:
+        public, price_failure = public_rates(evidence, account, region, quote_kinds, profile)
+        assessment["evidence_refs"] += ["evidence/public-prices.json"] if "public-prices" in evidence.files else []
+        if price_failure:
+            detail = (" %s: %s" % (price_failure["error"]["code"], price_failure["error"]["message"])) if price_failure.get("error") else ""
+            issues.append(dict({"kind": price_failure["kind"], "stage": "collection" if price_failure["kind"] == "read_error" else "costing", "resource_id": None,
+                                "message": "No public price was established: " + price_failure["message"] + detail},
+                               **({"request": price_failure["request"]} if price_failure.get("request") else {}), **({"evidence_refs": [price_failure["ref"]]} if price_failure.get("ref") else {})))
+        if fallback:  # written after the price reads, so it names the quotes that exist
+            names = [by_arn[arn].get("UserName") or arn for arn in quotable if KIND_BY_ROLE[by_arn[arn]["Role"]] in (public or {}).get("kinds", {})]
+            qualifications.insert(0, "Billed costs were tried first and were not available: %s As the customer accepted, list prices were tried for each user without a billed rate that passed every other check: %s. "
+                                     "A quote is not a cost or a saving and is in no total; the billed amounts are unchanged."
+                                     % (fallback, "a conditional list-price quote is on " + ", ".join(names) if names else "no list rate was established, so no user carries a quote"))
+        qualifications.append("Public prices: each quote is the AWS list rate of one monthly subscription of the user's role at the Enterprise edition, times 12 (edition read: %s). It is conditional, not a billed cost: "
+                              "the account's plan, an annual commitment (listed lower), discounts, proration and credits are not established, so no quote is a calculated saving or part of a total. It is saved in the row's details.conditional_quotes, never in costs." % ((public or {}).get("edition") or "not established"))
     calculations = {"users": {}, "receiver": {"rule": "The latest eventTime among the scanned users that have one; when two are equal, the user listed later.",
                                               "arn": receiver and receiver["Arn"], "eventTime": receiver and summaries[receiver["Arn"]][0]["eventTime"]}}
     if billing:
         calculations["cost_explorer"] = billing
+    if public:
+        calculations["public_prices"] = public
     if billing and "coverage" in billing:
         listed_of = lambda kind: sum(1 for u in by_arn.values() if KIND_BY_ROLE.get(u["Role"]) == kind)
         qualifications += ["Billed costs are the account's effective rate per subscription kind from Cost Explorer (%s to %s, end exclusive): one subscription's billed net cost for each day of that window, summed, then annualized as the finder does (sum / 30 * 365). Not this user's own invoice line, not CUR equivalence; the user's own plan, start date, proration and credits are not reconstructed." % (billing["window"]["start"][:10], billing["window"]["end"][:10]),
@@ -1025,7 +1103,7 @@ def run(args):
         finder_window = tuple(day.isoformat() for day in billing_window(as_of.date()))
         if (billing["window"]["start"][:10], billing["window"]["end"][:10]) != finder_window:
             qualifications.append("This replay keeps the billing window its evidence recorded. The finder's window for this observation time is %s to %s, end exclusive, so the finder's amounts can differ." % finder_window)
-    if pricing_mode == "billing":  # billing-cost-explorer.md: disclose the charge, or that no request was needed
+    if request["pricing_mode"] == "billing":  # billing-cost-explorer.md: disclose the charge, or that no request was needed; also after a fallback
         requests = sum(1 for saved in evidence.files.get("cost-explorer", []) if saved.get("service") == "ce")
         qualifications.append("AWS charges $0.01 per Cost Explorer request; evidence/cost-explorer.json holds %d, about %s." % (requests, money(requests / 100)) if requests
                               else "No Cost Explorer request was needed: no user in scope has an allowed role.")
@@ -1045,21 +1123,31 @@ def run(args):
         errors += [{"message": "%s failed: %s: %s." % (operation, error["code"], error["message"]), "request": {"kind": "aws_read", "name": operation, "service": "quicksight", "region": region}, "evidence_refs": [ref]}
                    for operation, (error, ref) in reads_for["errors"].items()]
         asset_fault = not stop and any(operation != "ListTagsForResource" for operation in reads_for["errors"])
-        kind, rate, annual_cost, cost_issue = KIND_BY_ROLE.get(user["Role"]) if user else None, None, None, None
+        kind, rate, annual_cost, cost_issue, quote = KIND_BY_ROLE.get(user["Role"]) if user else None, None, None, None, None
+        quoted = arn in quotable and kind in quote_kinds
         if user and pricing_mode == "supplied":  # a known cost is carried on every row, stopped or not; it is only missing on a row still being assessed
             annual_cost = supplied_rows.get(arn, {}).get("annualCost")
             cost_issue = None if annual_cost is not None or stop else {"message": "No supplied annual cost for this user.", "request": {"kind": "input", "name": "annualCost in USD for " + arn}}
         elif user and pricing_mode == "billing" and kind:
             rate = (billing or {}).get("kinds", {}).get(kind)
             annual_cost = rate["annualCostPerUser"] if rate else None
-            if stop:
+            if stop or (quoted and rate is None):
                 pass
             elif rate is None and (billing_failure or {}).get("kind") == "missing_evidence":
                 cost_issue = {"stage": "costing", "message": "Cost Explorer gave no rate for the %s kind: %s" % (kind, billing_failure["message"]), "request": billing_failure["request"]}
             elif rate is None and billing and not billing_failure:
                 cost_issue = {"stage": "costing", "message": "Cost Explorer returned no usage type mapped to the %s kind, or zero user-months for it." % kind, "request": COST_INPUT}
+            elif rate is None and fallback:  # after a fallback the run-level issue is a qualification, so a row without a quote states its own missing cost
+                cost_issue = {"stage": "costing", "message": "Cost Explorer gave no rate for the %s kind: %s" % (kind, fallback), "request": COST_INPUT}
             elif rate is None:
                 errors.append(None)  # the run-level Cost Explorer issue covers this row
+        if quoted and rate is None:  # public-pricing.md: the plan is not read, so a list price is a conditional quote, never the annual cost the savings checks and the totals use
+            quote = (public or {}).get("kinds", {}).get(kind)
+            if quote is None and price_failure:
+                (needs if price_failure["kind"] == "missing_evidence" else errors).append(None)  # the run-level public-price issue covers this row
+            elif quote is None:
+                cost_issue = {"stage": "costing", "message": "No public rate is established for the %s kind: the account's edition is %s, and the Pricing lookup quotes one monthly Enterprise product per kind." % (kind, public["edition"]),
+                              "request": {"kind": "input", "name": "A supplied per-user annual cost (--pricing-mode supplied) that states the account's plan"}}
         needs += [cost_issue] if cost_issue else []
         savings = annual_cost  # the finder's model: annualSavings = resource.annualCost
         if stop:
@@ -1089,6 +1177,9 @@ def run(args):
             else:
                 checks.append(check("DontFixItOptOut", "pass", {"key": OPT_OUT_TAG, "observed": "" if observations else None}))
         failed_names = {row["name"] for row in checks if row["status"] == "fail"}
+        if quote:
+            needs.append({"stage": "costing", "message": "Conditional list-price quote: %s USD a year (%s USD per user-month, the monthly Enterprise plan, times 12). The account's plan is not established and an annual plan is listed lower, so this is not a calculated saving and is not totaled."
+                          % (js_number(quote["annualCostPerUser"]), js_number(quote["monthlyUnitRate"])), "request": {"kind": "input", "name": "The account's QuickSight plan (monthly or annual), or a supplied per-user annual cost (--pricing-mode supplied)"}})
         decision = "not_recommended" if failed_names else "error" if errors else "needs_evidence" if needs else "recommended"
         finding = {"id": arn, "resource": {"id": arn, "type": RESOURCE_TYPE, "region": arn.split(":")[3]}, "decision": decision, "checks": checks}
         technical = failed_names <= {"DontFixItOptOut", "MinimalSavings", "MaximumSavings"} and not stop
@@ -1126,6 +1217,8 @@ def run(args):
                 details["opt_out"] = [{"source": "evidence/user-%d.json#/0" % index, "value": value, "observed_at": evidence.files["user-%d" % index][0]["observed_at"]} for value in observations]
         if rate:
             details.update(subscription_kind=kind, effective_monthly_rate=rate["effectiveMonthlyRate"])
+        if quote:
+            details.update(subscription_kind=kind, conditional_quotes=[{"plan": "Enterprise edition, monthly plan", "basis": "public_price", "currency": "USD", "monthly_unit_rate": quote["monthlyUnitRate"], "annual_cost": quote["annualCostPerUser"]}])
         if decision != "recommended" and annual_cost is not None:
             details.update(annualSavings=savings, projectedAnnualCost=annual_cost - savings)
         if decision != "recommended" and parameters:

@@ -53,7 +53,7 @@ Read `references/assessment-guide.md` now for the evidence file names and result
 - `public-price-model` (`public_prices`): explicitly chosen current regional public pricing for Standard + Standard-IA payload storage, using `references/public-price-model.md` and the unchanged fee function. No CUR is required. This is a scoped model, not native CUR economics or a full-bucket bill.
 - `qualitative` (`technical_only`): when native economics are unavailable, collect configuration/metrics and report the checks that can be supported. Leave economic gates **unassessed** (`not_evaluated`); a bucket that no earlier check rejected is then `needs_evidence`, never `recommended`. This is a useful partial assessment, not native approval. It can still establish an earlier rejection such as an already-configured bucket.
 
-Never answer a billed-cost request with public prices. Only a conditional request in the customer's own words, such as "billed costs if possible, otherwise public prices", permits one fallback: try Cost Explorer; if it lacks a needed rate, say exactly why, then run `references/public-price-model.md` for the whole run, saved and labelled as `public_prices`. Without that permission a failed billing read stays a `billing` error.
+Never answer a billed-cost request with public prices. Only a yes to the defaults confirmation's list-price question, or words such as "billed costs if possible, otherwise public prices", permits one fallback: try Cost Explorer; if it lacks a needed rate, say exactly why, then run `references/public-price-model.md` for the whole run, saved and labelled as `public_prices`. Without it a failed billing read stays a `billing` error.
 
 For `supplied`, `billing` or `public_prices`, read `references/economics-inputs.md` now.
 
@@ -99,7 +99,7 @@ Report the actual lifecycle rules, status, prefix/tag/size scope, current/noncur
 
 Read `references/costing.md` now, for every row that reaches order 9. Copy its function, and in `public_prices` and Cost Explorer `billing` the storage model function of `references/public-price-model.md`, byte for byte into the calculator or script; do not retype a formula from memory. Use a calculator or script for all arithmetic and keep unrounded results. Then complete orders 9 to 12 as `references/checks.md` orders them. Only the economic row's price inputs differ by pricing mode; checks, thresholds, coefficients and fee constants never change.
 
-Unknown amounts stay unknown: never write `0` for a missing amount, and never substitute list prices, another pricing mode or a remembered rate for a failed billing or catalog read. A failed requested economics read is an error for the rows it affects, with their resource evidence retained.
+Unknown amounts stay unknown: never write `0` for a missing amount, and, outside stage 1's fallback, never substitute list prices, another pricing mode or a remembered rate for a failed billing or catalog read. A failed requested economics read is an error for the rows it affects, with their resource evidence retained.
 
 A row without an economic row cannot complete orders 9 to 12.
 

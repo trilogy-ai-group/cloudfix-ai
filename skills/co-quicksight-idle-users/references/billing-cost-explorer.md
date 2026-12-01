@@ -91,7 +91,7 @@ Carry every qualification into the result, the first one on each priced row's `c
 
 ## When no rate can be produced
 
-Never substitute a public price, another kind's rate, a remembered price or an equal split of account charges. The billing result is then an error or missing evidence:
+Never substitute another kind's rate, a remembered price or an equal split of account charges, and never put a public price in `costs` or a total. Without the customer's consent to the fallback below, the billing result is an error or missing evidence:
 
 | What happened | Rows that needed the cost | Issue |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ Never substitute a public price, another kind's rate, a remembered price or an e
 
 A row already rejected by a completed check stays `not_recommended`. On every other affected row checks 7 and 8 are `not_evaluated`, `costs` is `{"status":"not_calculated"}` and nothing is added to a total. A rate can exist for one kind and not for another: price the kinds that have one and leave the others unresolved. Access is not broadened. Keep the error and all technical evidence, also across a replay.
 
-There is no fallback to public prices, also when the request offers one in advance (“billed costs if possible, otherwise public prices”). Save that run as `billing` with the error or missing evidence above, say exactly why billed costs could not be used (the operation and error code, or the failed rule, and the kinds affected), and name a separate `public_prices` run as one possible next request.
+Fall back to public prices only when the customer accepted list-price estimates for this case: a yes to the question of the defaults confirmation, “may list prices stand in when billing fails or gives no usable rate?”, or the same asked in advance (“billed costs if possible, otherwise public prices”); the script's `--allow-public-fallback` records that consent. The fallback is per user, never for the run: the run stays `billing`, every billed amount and the total stay as they are, and each user that passed every other check and that has no billed rate gets a conditional quote as `references/public-pricing.md` describes, in `details.conditional_quotes`. A user a check rejected (stopped, or opted out), or with a check that could not be evaluated (for example a failed or missing activity, tag or asset read, an identity whose sign-ins the lookup is not shown to see, an opt-out value that is not a string), gets no quote and causes no price read. A quoted row is `needs_evidence`, not `error`; the failure of the first four rows above is then one run-level `qualification` issue, not a `read_error`, `calculation_error` or `missing_evidence`, and the first qualification names the users that carry a quote, or says that none was established. Missing days are no usable rate, so they are quoted too, and the qualification states the returned and the requested days. A read that a replay lacks keeps its row above: the read is asked for, nothing is quoted. Say exactly why billed costs could not be used. Without that consent, save the run as `billing` with the error or missing evidence above, say exactly why billed costs could not be used (the operation and error code, or the failed rule, and the kinds affected), and leave the amounts unpriced; never rerun on list prices on your own.
 
 ## Worked example (synthetic)
 

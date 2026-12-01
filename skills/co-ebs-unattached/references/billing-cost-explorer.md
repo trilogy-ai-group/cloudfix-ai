@@ -140,7 +140,7 @@ A needed rate is unavailable when a call is denied, throttled out or malformed, 
 
 ## Conditional request
 
-Apply this only when the customer's own request allows it, in words such as “use billed costs if possible, otherwise public prices”:
+Apply this only when the customer allowed it: a yes to the question of the defaults confirmation, “may list prices stand in when billing fails or gives no usable rate?”, or the customer's own request in words such as “use billed costs if possible, otherwise public prices”:
 
 1. Try Cost Explorer exactly as above, with the charge disclosed.
 2. When every needed rate resolves, the run is an ordinary billing result.
