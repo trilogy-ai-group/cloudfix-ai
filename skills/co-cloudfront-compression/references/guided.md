@@ -116,13 +116,13 @@ The self-check performs no live AWS calls or resource writes. Never repair outpu
 
 ## 6. Report and hand off
 
-Save the checked `assessment.json` as `references/assessment-guide.md` describes, then give the customer the report it lays out. Explain the zero-final-versus-CUR-estimate distinction wherever savings are presented. `execution_status` is always `not_executed`. Offer the next step: show each recommended distribution's change (`Compress` true on the named behaviors) as a technical recommendation, never a saving, and ask whether to prepare the proposal below (a pull request or a handoff to whoever holds write access). On a long run, report progress and elapsed time.
+Save the checked `assessment.json` as `references/assessment-guide.md` describes, then give the customer the report it lays out. Explain the zero-final-versus-CUR-estimate distinction wherever savings are presented. `execution_status` is always `not_executed`. Prepare the change without asking: write each recommended distribution's change (`Compress` true on the named behaviors) as the proposal below, a technical recommendation, never a saving (a local patch or procedure; a PR only when asked). Run none of it. On a long run, report progress and elapsed time.
 
 Beyond a handful of distributions, produce `assessment.json` and the report tables with a short script over the saved evidence.
 
 **Optional native-shaped projection.** Only when the customer explicitly asks for the native-shaped projection, legacy per-resource fields or a replay packet, read `references/native-projection.md`, save what it describes beside the evidence and point each finding's optional `source_output` field at it. It is never required and never replaces `assessment.json`.
 
-**Change proposal (when the customer accepts the offer).**
+**Change proposal (prepare it without asking).**
 
 - Prepare it separately and do not execute it: exact distribution/account, affected behaviors and shared cache policies, current settings, the proposed compression change, modeled cost basis and unresolved prerequisites.
 - Verify ownership, infrastructure management, cache-key/forwarded-header/cookie/query-string compatibility, client/content behavior, shared-policy impact, rollback evidence and the compression conditions in `references/assessment-guide.md` before treating it as change-ready. These are change prerequisites, not extra finder validations.

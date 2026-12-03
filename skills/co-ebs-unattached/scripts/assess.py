@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import traceback
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -63,7 +64,10 @@ def aws(service, operation, params, region, profile=None):
     """One AWS CLI call, only for a read in ALLOWED_READS. Returns an evidence record; a failure keeps the error, never a fake output."""
     if (service, operation) not in ALLOWED_READS:
         raise RuntimeError("%s:%s is not one of this skill's assessment reads; nothing was called" % (service, operation))
-    command = ["aws", service, re.sub(r"(?<!^)(?=[A-Z])", "-", operation).lower(), "--cli-input-json", json.dumps(params),
+    # the input goes through a file: Linux refuses one argument over 128 KiB, and 500 GetMetricData queries pass that
+    with tempfile.NamedTemporaryFile("w", suffix=".json", prefix="cloudfix-input-", delete=False, encoding="utf-8") as handle:
+        json.dump(params, handle)
+    command = ["aws", service, re.sub(r"(?<!^)(?=[A-Z])", "-", operation).lower(), "--cli-input-json", "file://" + handle.name,
                "--output", "json", "--no-paginate", "--no-cli-pager", "--region", region] + (["--profile", profile] if profile else [])
     record = {"service": service, "operation": operation, "region": region, "profile": profile,
               "input": params, "observed_at": iso_js(datetime.datetime.now(datetime.timezone.utc))}
@@ -75,6 +79,11 @@ def aws(service, operation, params, region, profile=None):
             raise ValueError("not a JSON object")
     except (OSError, subprocess.TimeoutExpired, ValueError) as fault:
         stderr, returncode = "The AWS CLI output could not be used: %s" % fault, 1
+    finally:
+        try:
+            os.unlink(handle.name)
+        except OSError:
+            pass
     if returncode == 0:
         record["output"] = output
         return record
@@ -262,7 +271,7 @@ def report_table(assessment):
     lines += report_notes(assessment) + [""] + ["- " + text for text in assessment.get("qualifications", [])]
     lines += ["- Run-level %s: %s" % (issue["kind"].replace("_", " "), issue["message"]) for issue in assessment["issues"]
               if issue.get("resource_id") is None and issue["kind"] != "qualification"]
-    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "For more AWS optimization options, see [CloudFix](https://cloudfix.com/)."]
+    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?"]
     return "\n".join(lines) + "\n"
 
 def row_reason(row, assessment):

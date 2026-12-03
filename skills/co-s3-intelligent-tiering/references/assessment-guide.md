@@ -117,7 +117,7 @@ A `public_prices` run over a regional listing of four buckets, as `scripts/asses
   "schema_version": "1.0",
   "skill": {
     "id": "co-s3-intelligent-tiering",
-    "revision": "0.5.0",
+    "revision": "0.6.0",
     "source_ref": null
   },
   "run": {
@@ -908,7 +908,7 @@ Lead with the result, written as the customer will see it. This is `report.md` o
 >
 > Nothing was executed: no lifecycle rule was created, no tag was written and no bucket was changed. These are estimates, not realized savings. Results: `assessment.json`; evidence: `evidence/`.
 >
-> For more AWS optimization options, see [CloudFix](https://cloudfix.com/).
+> Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?
 
 The headline names the total or subtotal and the number of included buckets; on a partial run it is a subtotal for the assessed scope. The second line gives the first-year savings after one-time transition charges over the same included rows, and is left out when the total is null. With excluded buckets the headline reads "Estimated subtotal: $X/year across N buckets; M buckets shown separately", the first table holds only the included buckets, and the excluded buckets' billing rows follow the total as `<bucket>#<n>` lines with their own amounts, under one line that gives `reason_not_totaled`. Without a total, the headline says how many opportunities were found, or "Savings not established." In the second table, more than three buckets that share one outcome and reason are grouped on one line with their count and the first three names.
 

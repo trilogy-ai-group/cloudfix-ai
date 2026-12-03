@@ -1,6 +1,6 @@
 # Change proposal
 
-Read this only when the user accepts the offer at the end of the assessment or asks for a change proposal. A proposal is not part of `assessment.json`.
+Read this only when the user has a recommended volume or asks for a change proposal; prepare the proposal without asking. A proposal is not part of `assessment.json`.
 
 Prepare it from the finished, self-checked assessment. Describe the exact volume/account/region, source-defined snapshot/deletion/archival proposal, estimated cost basis and unresolved prerequisites. Independently establish ownership and intended use, retention/compliance requirements, a recoverable snapshot/restore plan, snapshot/KMS access, infrastructure management and current attachment state. These are **change prerequisites**, not added finder validations. Metrics absence and `available` state alone do not establish owner intent or recovery readiness. Identify current-resource versus future-provisioning effects. Do not execute deletion, snapshot creation or archival through this assessment workflow. Explicitly authorized execution belongs to a separately reviewed, concrete operation with fresh state and recovery evidence.
 

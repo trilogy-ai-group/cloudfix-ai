@@ -24,7 +24,7 @@ Follow the six stages in order. This file gives the sequence; the exact rule tex
 - `references/checks.md`: stage 3, always. The twelve ordered checks and their control flow.
 - `references/costing.md`: stage 4. Metric coverage, the fee function and the savings figure.
 - `references/assessment-guide.md`: stage 1, always, then with `references/assessment-v1.schema.json` at stage 5. The saved result and the customer report.
-- `references/change-proposal.md`: only when the user asks for a change proposal.
+- `references/change-proposal.md`: stage 6, for each recommended bucket.
 - `references/native-projection.md`: only when the user explicitly asks for a replay packet or output in the finder's native shape.
 
 ## 1. Scope and access
@@ -135,7 +135,7 @@ State the estimate's limits, as the guide lists them, once in the top-level `qua
 
 Neither outcome approves an AWS change. `execution_status` is always `not_executed`, and an estimate is never a realized saving. No quantified saving is reported in `technical_only` mode. In `public_prices` mode a recommended row is only an included-payload modeled candidate, not billing-based or full-bucket approval; in Cost Explorer `billing` it is the same model at the account's billed rate.
 
-**Offer the next step.** Show each recommended bucket's rule and estimate with its qualifications, never as a realized saving, and ask whether to proceed. If yes or asked, read `references/change-proposal.md`, prepare it separately and do not execute it (a PR or a handoff to whoever holds write access). Give other buckets their next read; on a long run, report progress and elapsed time.
+**Prepare the change without asking.** For each recommended bucket, read `references/change-proposal.md` and write its proposal with the estimate and qualifications, never as a realized saving; prepare it separately and do not execute it (a local patch or procedure; a PR only when asked). Give other buckets their next read; on a long run, report progress and elapsed time.
 
 **Optional outputs, only when explicitly requested.** A replay packet or a native-shaped projection is never required. If the user asks for one, read `references/native-projection.md` and point to the saved projection from the row's optional `source_output`.
 

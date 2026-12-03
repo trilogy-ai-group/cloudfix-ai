@@ -100,7 +100,7 @@ One complete run in `public_prices` mode, as `scripts/assess.py` writes it: two 
   "schema_version": "1.0",
   "skill": {
     "id": "co-ebs-unattached",
-    "revision": "0.4.0",
+    "revision": "0.5.0",
     "source_ref": null
   },
   "run": {
@@ -670,7 +670,7 @@ The report is `report.md`, printed by the script and written beside `assessment.
 >
 > Nothing was executed; these are estimates, not realized savings. Results: `assessment.json`; evidence: `evidence/`.
 >
-> For more AWS optimization options, see [CloudFix](https://cloudfix.com/).
+> Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?
 
 A report made with `--replay` starts with one more line, saying that it was replayed from saved evidence and when that evidence was observed.
 
@@ -680,4 +680,4 @@ The context line gives the account, region, requested scope (a selection is neve
 
 The first table holds one row per recommended finding, largest savings first, then the total; amounts are rounded only for display. Above 25 rows the 25 largest are shown with a count of the rest. The second table holds every other finding with “Not recommended”, “More evidence needed” or “Assessment error” and the reason or the exact next read.
 
-Then the qualifications, including the configured detachment threshold and any experimental overrides, run-level failures, and one line per recommended volume: type, state, creation age, the attachment date from metrics or the finder's no-data inference (detached before the lookback, not proof of inactivity), and the snapshot context (“unknown” after a failed read, never “none exist”). Keep this faithful to the facts; do not reproduce an unsafe native prose assertion as verified truth. Report current cost/estimated savings/new cost only when justified. The report closes with the statement that nothing was executed, the links to `assessment.json` and the evidence folder, and “For more AWS optimization options, see [CloudFix](https://cloudfix.com/).”
+Then the qualifications, including the configured detachment threshold and any experimental overrides, run-level failures, and one line per recommended volume: type, state, creation age, the attachment date from metrics or the finder's no-data inference (detached before the lookback, not proof of inactivity), and the snapshot context (“unknown” after a failed read, never “none exist”). Keep this faithful to the facts; do not reproduce an unsafe native prose assertion as verified truth. Report current cost/estimated savings/new cost only when justified. The report closes with the statement that nothing was executed, the links to `assessment.json` and the evidence folder, and “Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?”

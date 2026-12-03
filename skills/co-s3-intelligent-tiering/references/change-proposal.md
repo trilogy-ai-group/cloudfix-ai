@@ -1,6 +1,6 @@
 # Change proposal
 
-Read this when the customer accepts the offer at the end of the assessment, or asks for a change proposal, procedure or PR. The assessment itself never creates the lifecycle rule and never writes tags.
+Read this at the end of the assessment, to prepare the proposal or procedure for each recommended bucket without asking (a PR only when asked). Each recommended bucket counts as a request for the procedure below, with the complete lifecycle configuration/diff. The assessment itself never creates the lifecycle rule and never writes tags.
 
 The native action adds the following rule only if no rule with the same ID exists, then replaces the complete lifecycle configuration. Existing rules are rewritten as detailed below:
 
