@@ -1,12 +1,12 @@
 # CloudFix AI
 
-AWS cost optimization skills for your agent. **Public preview: five assessments.**
+AWS cost optimization skills for your agent. **Public preview: ten assessments.** Five run locally. Five more send evidence your agent collects to the CloudFix Agent API, which answers with the verdict.
 
-Give your agent this repository URL and name the assessment you want. It can select a full commit SHA and fetch the complete skill package without a GitHub login or permanent installation. Use your existing AWS access; no CloudFix account, service, token or new AWS infrastructure is required. Implementation source, build tooling, tests and customer run data are maintained separately.
+Give your agent this repository URL and name the assessment you want. It can select a full commit SHA and fetch the complete skill package without a GitHub login or permanent installation. Use your existing AWS access; no CloudFix account, token or new AWS infrastructure is required. The five local skills contact no CloudFix service. Implementation source, build tooling, tests and customer run data are maintained separately.
 
-## Available skills
+## Local skills
 
-Each package contains `SKILL.md`, `scripts/assess.py` and its complete `references/` folder. Your agent runs the bundled script, which needs Python 3.9 or later and AWS CLI v2, installs nothing and makes read-only AWS calls. If your agent cannot run code, it follows `references/guided.md`: the same documented finder rules with its existing AWS tools and calculator. Results include saved evidence, `assessment.json` and a customer report. An assessment does not authorize resource changes.
+Each local package contains `SKILL.md`, `scripts/assess.py` and its complete `references/` folder. Your agent runs the bundled script, which needs Python 3.9 or later and AWS CLI v2, installs nothing and makes read-only AWS calls. If your agent cannot run code, it follows `references/guided.md`: the same documented finder rules with its existing AWS tools and calculator. Results include saved evidence, `assessment.json` and a customer report. An assessment does not authorize resource changes.
 
 | Skill | Assessment | Preview qualification |
 | --- | --- | --- |
@@ -17,6 +17,20 @@ Each package contains `SKILL.md`, `scripts/assess.py` and its complete `referenc
 | [QuickSight idle users](skills/co-quicksight-idle-users/SKILL.md) | Assess recorded activity, user eligibility and subscription costs | Activity coverage can be incomplete. An effective subscription rate does not prove the saving from removing one user. |
 
 These are public previews for feedback and iteration. Trial assessments found pricing differences that are still being investigated; independent comparison against AWS MCP is not yet complete. Passing the result schema does not establish the accuracy of the underlying evidence or guarantee savings. Keep every result's qualifications visible. Never treat missing information as zero or add overlapping savings together.
+
+## Agent API skills
+
+Each package contains `SKILL.md` and `references/request.md`, and no script. Your agent collects the evidence with your read-only AWS access and sends it to the CloudFix Agent API (`https://app.cloudfix.com/api/v3/agent/`, anonymous, no token). CloudFix runs the check and answers with the verdict and the savings; it never connects to your account. The served [OpenAPI definition](https://app.cloudfix.com/api/v3/agent/openapi.json) is the contract.
+
+| Skill | Assessment | Preview qualification |
+| --- | --- | --- |
+| [RDS idle clusters](skills/co-rds-idle-clusters/SKILL.md) | Find idle RDS DB instances and clusters that can be deleted | Costs come from your billing report; without a readable report the resource is not assessed. |
+| [RDS log exports](skills/co-rds-log-exports/SKILL.md) | Find RDS CloudWatch log exports that can be turned off | Costs come from your billing report; without a readable report the resource is not assessed. |
+| [gp3 to st1](skills/co-gp3-to-st1/SKILL.md) | Find gp3 volumes that fit a throughput-optimized or cold HDD type | One volume with 30 days of metrics fills one call; many volumes need many calls. |
+| [EKS end-of-life versions](skills/co-eks-eol-versions/SKILL.md) | Find EKS clusters that pay or will pay for extended support | The saving is a list-price premium, not a billed amount. Tag values are never sent. |
+| [Aurora I/O-Optimized to Standard](skills/co-aurora-standard/SKILL.md) | Find Aurora clusters that cost less on Standard storage | Costs come from your billing report; without a readable report the resource is not assessed. |
+
+**What leaves your machine:** the AWS records of the assessed resources (IDs, ARNs, settings, metric series, cost figures and the account ID). The agent states this and asks for a yes before the first call, unless your request already agrees. CloudFix keeps no request body; its access log keeps the metadata of each call, which the skill lists. The API is throttled and has limits per call; the definition states them.
 
 ### Try a skill
 
@@ -30,11 +44,11 @@ For agents:
 
 1. Resolve this repository's selected revision to one full commit SHA. Record it and fetch `README.md`, `LICENSE` and **every file in the chosen `skills/<skill-name>/` folder** from that same commit. Preserve the `references/` and `scripts/` hierarchy. Fetching only `SKILL.md` is insufficient.
 2. With Git, clone the repository into a new directory, record `git rev-parse HEAD`, and keep that checkout unchanged for the run. With HTTP, enumerate the selected folder at the pinned commit and fetch its complete contents from `https://raw.githubusercontent.com/trilogy-ai-group/cloudfix-ai/<commit-sha>/`. Do not mix files from a moving branch.
-3. Read the whole `SKILL.md`. Run `scripts/assess.py` as it states; do not rewrite its collection, checks or calculations. If you cannot run code, follow `references/guided.md` and read each reference at the stage that names it. Use the skill's exact rules and a calculator or existing execution tool for calculations; do not invent or mentally estimate numbers. A result is a **skill assessment**, not JSON emitted by the original finder.
+3. Read the whole `SKILL.md`. An Agent API skill has no script: follow its `SKILL.md` and `references/request.md`, and skip the rest of this step. For a local skill, run `scripts/assess.py` as it states; do not rewrite its collection, checks or calculations. If you cannot run code, follow `references/guided.md` and read each reference at the stage that names it. Use the skill's exact rules and a calculator or existing execution tool for calculations; do not invent or mentally estimate numbers. A result is a **skill assessment**, not JSON emitted by the original finder.
 4. Save complete evidence, the assessment and the report outside the package checkout. On the guided path, the six stages cover scope/access, collection, analysis, costing, verification and reporting, with the exact order and prerequisites stated in each skill. Incomplete evidence and rejected candidates are valid outcomes.
 5. Assessment and proposal preparation do not authorize AWS writes, deployment or merging. Follow the selected skill's change limitations and require explicit authorization for any later execution.
 
-The files can be used directly. Permanent installation is optional; if your harness supports skill discovery, copy the complete selected folder and licence to its skill directory. No product profile is required. Your harness may send data to its model provider under your settings; keep customer evidence and billing data private. Report problems using a redacted description in [GitHub issues](https://github.com/trilogy-ai-group/cloudfix-ai/issues).
+The files can be used directly. Permanent installation is optional; if your harness supports skill discovery, copy the complete selected folder and licence to its skill directory. No product profile is required. Only the Agent API skills send data to CloudFix, and only after you agree. Your harness may send data to its model provider under your settings; keep customer evidence and billing data private. Report problems using a redacted description in [GitHub issues](https://github.com/trilogy-ai-group/cloudfix-ai/issues).
 
 ### Optional permanent installation
 
@@ -62,4 +76,4 @@ These commands stop if the destination already exists and include the licence in
 
 The [CloudFix AI Public Preview License](LICENSE) permits free use to assess and optimize AWS accounts you own or are authorized to manage. Redistribution and offering the package as a hosted service are reserved to the rights holders. This is a source-available preview, not an open-source licence.
 
-For more AWS optimization options, see [CloudFix](https://cloudfix.com/). This local skill requires no CloudFix registration.
+For more AWS optimization options, see [CloudFix](https://cloudfix.com/). No skill here requires CloudFix registration.
