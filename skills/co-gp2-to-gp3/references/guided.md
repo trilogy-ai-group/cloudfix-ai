@@ -23,7 +23,7 @@ When to read each reference:
 - `references/savings.md`: stage 4, before calculating any saving.
 - `references/assessment-guide.md`: stage 1, always. It fixes the shape of the result.
 - `references/assessment-v1.schema.json`: stage 5, when checking `assessment.json`.
-- `references/change-proposal.md`: only when the user asks how to apply the change, or asks for a patch, pull request or AWS procedure.
+- `references/change-proposal.md`: only when the user has a recommended volume or asks for a patch, pull request or AWS procedure.
 - `references/native-output.md`: only when the user explicitly asks for a native-shaped projection, a replay packet for the bundled finder, or native-reader metadata.
 
 Keep the run fast without changing its order. Issue independent reads in one step: the four Pricing lookups together, and the volume or instance batches together. Never reorder the access sequence in stage 1 to save time. Beyond a handful of volumes, produce the calculations, `assessment.json` and the report table with a short script over the saved evidence instead of typing them by hand; the script applies the formulas in the references unchanged. Parallel workers are optional and help only across independent regions or accounts.
@@ -85,7 +85,7 @@ Do one self-check on the saved files, not from memory, using the same calculator
 - **Arithmetic.** Recompute every sizing and cost expression, each check's comparison and the check order and control flow from the saved evidence. Require finite `annualSavings` and every calculated numeric report field, plus complete settings, for a recommended volume.
 - **Totals.** Recompute the decision counts and the unrounded totals from the rows.
 - **Evidence.** Open every evidence reference and confirm it resolves to the complete saved record, including all pages, failures, qualifications and, in `billing` mode, the billing source, period and full billing evidence.
-- **Schema.** Validate `assessment.json` against `references/assessment-v1.schema.json` if a validator is already available; otherwise check the required fields by hand and say so. Never install one. A short script that checks the draft's required fields, fixed values and date-times against the guide counts as that check; say that it was not a full schema validation.
+- **Schema.** Validate `assessment.json` against `references/assessment-v1.schema.json` if a validator is already available; otherwise check the required fields by hand and say so. Never install one. The top level holds at least `schema_version`, `findings`, `issues`, `execution_status` and the objects `skill`, `run`, `scope`, `coverage`, `totals` and `verification`. A short script that checks the draft's required fields, fixed values and date-times against the guide counts as that check; say that it was not a full schema validation.
 
 Record the result in `verification` with `method` `self_check` and a `summary` of what was and was not checked.
 
@@ -108,4 +108,4 @@ Produce three things, in this order:
 
 Native-shaped projections, replay packets and native-reader metadata are optional: produce them only on explicit request, following `references/native-output.md`, and point to them through the optional `source_output` field.
 
-Then offer the next step: show each recommended volume's change (gp3 with the returned IOPS and throughput) with its estimate, never as a realized saving, and ask whether to proceed; proceeding means the proposal in `references/change-proposal.md` (a pull request or a handoff to whoever holds write access), prepared separately and carrying the unresolved prerequisites. Give every other volume its next read. On a long run, give short progress updates and state the elapsed time at the end. This skill does not execute it: assessment, a procedure or a pull request never authorizes an AWS write, and `execution_status` stays `not_executed`. Any later change is the customer's own action under their own authorization.
+Then prepare the change without asking: for each recommended volume (gp3 with the returned IOPS and throughput) write the proposal of `references/change-proposal.md` with its estimate, never as a realized saving (a local patch, script or procedure for whoever holds write access; a pull request only when asked), prepared separately and carrying the unresolved prerequisites. Give every other volume its next read. On a long run, give short progress updates and state the elapsed time at the end. This skill does not execute it: assessment, a procedure or a pull request never authorizes an AWS write, and `execution_status` stays `not_executed`. Any later change is the customer's own action under their own authorization.

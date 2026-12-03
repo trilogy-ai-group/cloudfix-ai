@@ -1,6 +1,6 @@
 # Preparing a change proposal
 
-Read this when the customer accepts the offer at the end of the assessment, or asks how to apply the change, or for a patch, pull request or AWS procedure. It never authorizes or performs an AWS change; the assessment files stay unchanged.
+Read this at the end of the assessment, to prepare the proposal for each recommended volume without asking: a local patch or an AWS procedure. Push a branch, open a draft pull request or upload evidence only when the user asks for it. It never authorizes or performs an AWS change; the assessment files stay unchanged.
 
 The fixer is separate TypeScript/runbook work: it snapshots, waits, changes the volume, checks results and handles cleanup/notifications. This skill does not execute that runbook. For requested implementation, use the harness workflow below; do not infer authorization to run `ModifyVolume`, snapshots or cleanup from a successful assessment.
 
@@ -15,9 +15,11 @@ Read the complete saved skill assessment, raw evidence and calculation records. 
 | Direct management is confirmed | Prepare a resource-specific AWS change procedure. A PR is not required. |
 | Management or ownership is unknown | Prepare a conditional procedure and name the unresolved facts or authorization. Do not invent a repository or label the volume unmanaged. |
 
+A recommended volume counts as the request. When code controls only future launches, always prepare the direct-change procedure for the existing disk as well: that disk triggered the finding.
+
 Use the exact returned GP3 IOPS and throughput. Preserve size, encryption/KMS, attachment, deletion policy and unrelated environments. Keep any separately requested alternative distinct from the assessed recommendation and its estimate.
 
-**For a repository change:** resolve the repository, branch and environment from evidence; inspect its instructions, local changes and existing PRs. Trace how configuration reaches the workload and check equivalent writers and consumers. Validate with appropriate tests or an offline plan. Inspect commands, hooks and CI first: some builds publish images or deploy infrastructure. A provisioning-default change does not convert existing disks. Honor a local-only or no-PR request; otherwise reuse a relevant draft when appropriate. Verify the published URL, base/head, diff and draft status. If publication is blocked, return the local patch and blocker.
+**For a repository change:** resolve the repository, branch and environment from evidence; inspect its instructions, local changes and existing PRs. Trace how configuration reaches the workload and check equivalent writers and consumers. Validate with appropriate tests or an offline plan. Inspect commands, hooks and CI first: some builds publish images or deploy infrastructure. A provisioning-default change does not convert existing disks. Keep the patch local unless the user asked for a pull request. When asked, reuse a relevant draft when appropriate and verify the published URL, base/head, diff and draft status; if publication is blocked, return the local patch and blocker.
 
 **For a direct change:** prepare the following using [AWS modification requirements](https://docs.aws.amazon.com/ebs/latest/userguide/modify-volume-requirements.html), [volume modification guidance](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-modify-volume.html), and [monitoring guidance](https://docs.aws.amazon.com/ebs/latest/userguide/monitoring-volume-modifications.html):
 
@@ -32,6 +34,6 @@ Include these steps for whoever executes the change. Before executing, reread th
 
 ## Return the proposal or verified result with evidence
 
-Return the requested patch/draft PR, direct AWS procedure, or both. Include management evidence, exact settings, existing-versus-future effect, estimated savings and price basis, actual validation results, and every unresolved execution/recovery condition. Provide complete material evidence through an authorized private location and verify reviewer access. Local file links alone are not GitHub attachments. Never publish account-wide evidence publicly.
+Return the local patch (or the draft PR, when one was asked for), the direct AWS procedure, or both. Include management evidence, exact settings, existing-versus-future effect, estimated savings and price basis, actual validation results, and every unresolved execution/recovery condition. When the user asks for evidence to be shared, provide it through an authorized private location and verify reviewer access. Local file links alone are not GitHub attachments. Never publish account-wide evidence publicly.
 
 Keep the assessment files unchanged. If the customer reports an execution, record it separately with its request, response, resource identity, actual settings, verification and outstanding conditions. A prepared procedure or PR is a proposal: execution remains `not_executed`. Distinguish submission attempted with outcome unknown, submitted, in progress, failed and completed; `optimizing` does not mean completed. After execution, verify actual volume settings and relevant workload checks. Savings remain estimates until billing evidence demonstrates realized savings.

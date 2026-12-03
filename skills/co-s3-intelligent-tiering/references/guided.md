@@ -23,8 +23,8 @@ Follow the six stages in order. This file gives the sequence; the exact rule tex
 - `references/collection.md`: stage 2, always. S3 and CloudWatch reads, paging, errors and metric reduction.
 - `references/checks.md`: stage 3, always. The twelve ordered checks and their control flow.
 - `references/costing.md`: stage 4. Metric coverage, the fee function and the savings figure.
-- `references/assessment-guide.md`: stage 1, always, then with `references/assessment-v1.schema.json` at stage 6. The saved result and the customer report.
-- `references/change-proposal.md`: only when the user asks for a change proposal.
+- `references/assessment-guide.md`: stage 1, always, then with `references/assessment-v1.schema.json` at stage 5. The saved result and the customer report.
+- `references/change-proposal.md`: stage 6, for each recommended bucket.
 - `references/native-projection.md`: only when the user explicitly asks for a replay packet or output in the finder's native shape.
 
 ## 1. Scope and access
@@ -53,7 +53,7 @@ Read `references/assessment-guide.md` now for the evidence file names and result
 - `public-price-model` (`public_prices`): explicitly chosen current regional public pricing for Standard + Standard-IA payload storage, using `references/public-price-model.md` and the unchanged fee function. No CUR is required. This is a scoped model, not native CUR economics or a full-bucket bill.
 - `qualitative` (`technical_only`): when native economics are unavailable, collect configuration/metrics and report the checks that can be supported. Leave economic gates **unassessed** (`not_evaluated`); a bucket that no earlier check rejected is then `needs_evidence`, never `recommended`. This is a useful partial assessment, not native approval. It can still establish an earlier rejection such as an already-configured bucket.
 
-Never answer a billed-cost request with public prices. Only a conditional request in the customer's own words, such as "billed costs if possible, otherwise public prices", permits one fallback: try Cost Explorer; if it lacks a needed rate, say exactly why, then run `references/public-price-model.md` for the whole run, saved and labelled as `public_prices`. Without that permission a failed billing read stays a `billing` error.
+Never answer a billed-cost request with public prices. Only a yes to the defaults confirmation's list-price question, or words such as "billed costs if possible, otherwise public prices", permits one fallback: try Cost Explorer; if it lacks a needed rate, say exactly why, then run `references/public-price-model.md` for the whole run, saved and labelled as `public_prices`. Without it a failed billing read stays a `billing` error.
 
 For `supplied`, `billing` or `public_prices`, read `references/economics-inputs.md` now.
 
@@ -99,7 +99,7 @@ Report the actual lifecycle rules, status, prefix/tag/size scope, current/noncur
 
 Read `references/costing.md` now, for every row that reaches order 9. Copy its function, and in `public_prices` and Cost Explorer `billing` the storage model function of `references/public-price-model.md`, byte for byte into the calculator or script; do not retype a formula from memory. Use a calculator or script for all arithmetic and keep unrounded results. Then complete orders 9 to 12 as `references/checks.md` orders them. Only the economic row's price inputs differ by pricing mode; checks, thresholds, coefficients and fee constants never change.
 
-Unknown amounts stay unknown: never write `0` for a missing amount, and never substitute list prices, another pricing mode or a remembered rate for a failed billing or catalog read. A failed requested economics read is an error for the rows it affects, with their resource evidence retained.
+Unknown amounts stay unknown: never write `0` for a missing amount, and, outside stage 1's fallback, never substitute list prices, another pricing mode or a remembered rate for a failed billing or catalog read. A failed requested economics read is an error for the rows it affects, with their resource evidence retained.
 
 A row without an economic row cannot complete orders 9 to 12.
 
@@ -112,9 +112,9 @@ Keep per row, for stage 6: the economic row, the saved fee estimate when coverag
 
 ## 5. Verify
 
-Write the draft `assessment.json` before this stage. The self-check reads that draft and the saved evidence; stage 6 saves the checked file and writes the customer report from it.
+Write the draft `assessment.json` before this stage; stage 6 saves the checked file and writes the customer report from it.
 
-Check coverage, finder arithmetic, totals and evidence retrieval once using the available tools. Validate `assessment.json` against the schema if a validator is already available; otherwise check the required fields by hand and say so. Never install one. A short script that checks the draft's required fields, fixed values and date-times against the guide counts as that check; say that it was not a full schema validation. Record the method, and what was and was not checked, in `verification`. Independent review is optional; do not require a reviewer subagent or label self-checks independent.
+Run one self-check, as listed below. Validate `assessment.json` against the schema if a validator is already available; otherwise check the required fields by hand and say so. Never install one. The top level holds at least `schema_version`, `findings`, `issues`, `execution_status` and the objects `skill`, `run`, `scope`, `coverage`, `totals` and `verification`. A short script that checks the draft's required fields, fixed values and date-times against the guide counts as that check; say that it was not a full schema validation. Record the method, and what was and was not checked, in `verification`. Independent review is optional; do not require a reviewer subagent or label self-checks independent.
 
 The self-check reads the saved files themselves, not filenames or a summary:
 
@@ -127,7 +127,7 @@ It makes no AWS calls and never injects handpicked outputs to match an expected 
 
 ## 6. Report and hand off
 
-Save `assessment.json` exactly as `references/assessment-guide.md` describes, valid against `references/assessment-v1.schema.json`, then give the customer the report it lays out.
+Save `assessment.json` exactly as `references/assessment-guide.md` describes, then give the customer the report it lays out.
 
 Beyond a handful of rows, produce `assessment.json` and the report tables with a short script over the saved evidence, using the references' calculator functions. The skill still bundles no executable.
 
@@ -135,7 +135,7 @@ State the estimate's limits, as the guide lists them, once in the top-level `qua
 
 Neither outcome approves an AWS change. `execution_status` is always `not_executed`, and an estimate is never a realized saving. No quantified saving is reported in `technical_only` mode. In `public_prices` mode a recommended row is only an included-payload modeled candidate, not billing-based or full-bucket approval; in Cost Explorer `billing` it is the same model at the account's billed rate.
 
-**Offer the next step.** Show each recommended bucket's rule and estimate with its qualifications, never as a realized saving, and ask whether to proceed. If yes or asked, read `references/change-proposal.md`, prepare it separately and do not execute it (a PR or a handoff to whoever holds write access). Give other buckets their next read; on a long run, report progress and elapsed time.
+**Prepare the change without asking.** For each recommended bucket, read `references/change-proposal.md` and write its proposal with the estimate and qualifications, never as a realized saving; prepare it separately and do not execute it (a local patch or procedure; a PR only when asked). Give other buckets their next read; on a long run, report progress and elapsed time.
 
 **Optional outputs, only when explicitly requested.** A replay packet or a native-shaped projection is never required. If the user asks for one, read `references/native-projection.md` and point to the saved projection from the row's optional `source_output`.
 
