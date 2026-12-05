@@ -15,6 +15,7 @@ You collect AWS evidence with the customer's read access. CloudFix's finder code
 - Call: `POST <base>/api/v3/agent/finders/EksOptimizeEOLVersion/assessments`, anonymous, no token
 - AWS reads: `sts:GetCallerIdentity`, `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListInsights`, `eks:DescribeInsight`
 - Cost reads: the account's billing report (Athena or S3)
+- Local tools: `curl`, `jq`
 
 ## 1. Scope and consent
 

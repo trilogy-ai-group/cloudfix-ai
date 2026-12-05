@@ -15,6 +15,7 @@ You collect AWS evidence with the customer's read access. CloudFix's finder code
 - Call: `POST <base>/api/v3/agent/finders/EbsRetypeGp3ToSt1/assessments`, anonymous, no token
 - AWS reads: `sts:GetCallerIdentity`, `ec2:DescribeVolumes`, `cloudwatch:GetMetricData`
 - Cost reads: the account's billing report (Athena or S3)
+- Local tools: `curl`, `jq`
 
 ## 1. Scope and consent
 

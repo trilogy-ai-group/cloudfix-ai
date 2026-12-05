@@ -20,7 +20,7 @@ These are public previews for feedback and iteration. Trial assessments found pr
 
 ## Agent API skills
 
-Each package contains `SKILL.md` and `references/request.md`, and no script. Your agent collects the evidence with your read-only AWS access and sends it to the CloudFix Agent API (`https://app.cloudfix.com/api/v3/agent/`, anonymous, no token). CloudFix runs the check and answers with the verdict and the savings; it never connects to your account. The served [OpenAPI definition](https://app.cloudfix.com/api/v3/agent/openapi.json) is the contract.
+Each package contains `SKILL.md` and `references/request.md`, and no script. Your agent needs `curl` and `jq` on the machine. Your agent collects the evidence with your read-only AWS access and sends it to the CloudFix Agent API (`https://app.cloudfix.com/api/v3/agent/`, anonymous, no token). CloudFix runs the check and answers with the verdict and the savings; it never connects to your account. The served [OpenAPI definition](https://app.cloudfix.com/api/v3/agent/openapi.json) is the contract.
 
 | Skill | Assessment | Preview qualification |
 | --- | --- | --- |
