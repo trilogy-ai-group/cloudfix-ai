@@ -2,7 +2,7 @@
 name: co-eks-eol-versions
 description: Find EKS clusters whose Kubernetes version is in, or close to, paid extended support, with CloudFix's own verdict and savings from its EksOptimizeEOLVersion finder. Use when asked about EKS version upgrades, extended support charges or Kubernetes end of life. You collect the evidence with the customer's read access and send it to CloudFix's Agent API, which runs the finder. No CloudFix account or token.
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Assess EKS clusters on end-of-life versions
@@ -10,7 +10,7 @@ metadata:
 You collect AWS evidence with the customer's read access. CloudFix's finder code gives the verdict; CloudFix never reaches the account. Do not apply the finder's rules yourself, and do not make any AWS change.
 
 - Finder: `EksOptimizeEOLVersion`
-- API base (preview): `https://app.cloudfix.com`
+- API base: `https://app.cloudfix.com`
 - Definition: `GET <base>/api/v3/agent/openapi.json`
 - Call: `POST <base>/api/v3/agent/finders/EksOptimizeEOLVersion/assessments`, anonymous, no token
 - AWS reads: `sts:GetCallerIdentity`, `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListInsights`, `eks:DescribeInsight`

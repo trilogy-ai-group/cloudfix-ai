@@ -2,7 +2,7 @@
 name: co-gp3-to-st1
 description: Find gp3 EBS volumes whose workload fits the cheaper st1 or sc1 type, with CloudFix's own verdict, target type and savings from its EbsRetypeGp3ToSt1 finder. Use when asked how to cut EBS cost for large, low-IOPS or rarely used gp3 volumes. You collect the evidence with the customer's read access and send it to CloudFix's Agent API, which runs the finder. No CloudFix account or token.
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Assess gp3 volumes for st1 or sc1
@@ -10,7 +10,7 @@ metadata:
 You collect AWS evidence with the customer's read access. CloudFix's finder code gives the verdict; CloudFix never reaches the account. Do not apply the finder's rules yourself, and do not make any AWS change.
 
 - Finder: `EbsRetypeGp3ToSt1`
-- API base (preview): `https://app.cloudfix.com`
+- API base: `https://app.cloudfix.com`
 - Definition: `GET <base>/api/v3/agent/openapi.json`
 - Call: `POST <base>/api/v3/agent/finders/EbsRetypeGp3ToSt1/assessments`, anonymous, no token
 - AWS reads: `sts:GetCallerIdentity`, `ec2:DescribeVolumes`, `cloudwatch:GetMetricData`
