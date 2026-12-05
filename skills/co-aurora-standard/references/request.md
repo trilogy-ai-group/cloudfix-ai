@@ -1,0 +1,70 @@
+# Request frame, limits and mistakes to avoid
+
+The served definition is the contract. This file only helps you read it and build a request that is accepted the first time. Where the two differ, the definition wins, with one deliberate exception: tag values are never sent.
+
+## Frame
+
+```json
+{
+  "observedAt": "<now, UTC, ISO 8601>",
+  "accountId": "<12 digits>",
+  "region": "<one Region>",
+  "resources": [
+    {"resourceId": "<as the finder's resourceId description says>",
+     "totalCost": {"annualCost": 0.0, "publicAnnualCost": 0.0},
+     "additionalBilling": {}}
+  ],
+  "aws": {"<service>": {"<field>": ["<records as the describe call returned them>"]}},
+  "metrics": ["<one object per GetMetricData series; leave the key out for a finder that reads none>"]
+}
+```
+
+Send it as compact JSON:
+
+```sh
+curl -s -o response-<finderId>-<n>.json -w '%{http_code}\n' -X POST -H 'content-type: application/json' \
+  --data-binary @request-<finderId>-<n>.json <base>/api/v3/agent/finders/<finderId>/assessments
+```
+
+## Rules that cause most refusals
+
+- **`observedAt`** is the time you finished collecting. It must be on the UTC date of the call, and it must not be later than 5 minutes after the call. An earlier time on the same UTC day is accepted. Do not collect before UTC midnight and send after it.
+- **`resourceId`** has a different form per finder: an ARN for the RDS idle and log-export finders and for EKS, the volume ID for gp3, the `DBClusterIdentifier` for Aurora Standard. Copy it from the describe record; do not build it.
+- **One record per resource, one Region per call.** A request with two records of one identifier is refused. Do not merge describe answers of two Regions.
+- **Cluster members.** For a submitted cluster, `aws.rds.DBInstances` must hold the record of every member that `DBClusterMembers` names. An instance in a cluster is assessed through its cluster, not on its own.
+- **Records as AWS returned them.** Keep the field names and types of the describe answer. An extra field inside a describe record is ignored; an extra key anywhere else in the request is refused. Leave out tag values (`TagList`, `Tags`, and the `tags` of an EKS cluster record).
+- **Metric series as GetMetricData returned them.** One object per namespace, metric, dimensions, statistic and period, with `StartTime` and `EndTime` of the query, and `Timestamps` and `Values` in the same order. Use the exact statistic, period, unit and window that the finder's `metrics` description names. Follow `NextToken` until the series is complete.
+- **An empty series is a statement.** Send a series with no datapoints only when CloudWatch returned none. Leave out a series that you did not collect.
+- **Limits.** At most 10 resources and 120,000 datapoints per call, and 6 MB per body. The datapoint budget binds first, and a series grows through the UTC day, so count the datapoints of a request before you send it. Split the resources over calls; never resend a body that got a 413.
+
+## Costs
+
+Each cost field's description names the service, the line items, the window and the multiplier. They differ per finder; do not reuse one finder's window for another.
+
+**Source.** The account's Cost and Usage Report (CUR or a Data Export) with resource IDs, queried per `line_item_resource_id`. Cost Explorer is not a source: it has no per-resource cost for these services.
+
+1. Ask the user where the report is (an Athena table, or an S3 export). If the account or its payer has several, use one only.
+2. Prefer a query the user already has access to. Athena writes its result files to S3; say so and get a yes before you run it. Otherwise read the report's files for the window only.
+3. Follow each cost field's description for which rows count, how each row type is priced (Savings Plan, reservation and fee rows have their own rules), and where to round. Do not replace it with a general rule.
+4. Find a resource's rows by the form and case that the finder's `resourceId` description names. A DB cluster's own rows are not under its `DBClusterArn`.
+
+**Costs without a billing report.** If no report is readable, say so and send no resource: list each one as "not assessed: no cost". Do not send a list-price estimate. The assessment has no field for the cost basis, so a list price would be saved as the account's billed cost. Never send 0 for an unknown cost: a real 0 fails the saving check as "no saving".
+
+## Answers
+
+| Status | Meaning | Action |
+| --- | --- | --- |
+| 200, `run.status` `complete` | Every resource has a final decision. | Report it. |
+| 200, a finding with `outcome` `invalid_input` | One resource's input is wrong; the issue names it. | Correct that resource and send it again. |
+| 200, a finding with `outcome` `cloudfix_fault` | The issue says whether a retry helps. | Retry once only if it says so. |
+| 400 | The body breaks the schema or a rule. `errors[]` gives a JSON pointer and what was expected. | Correct exactly those fields. Set a new `observedAt`. |
+| 404 `unknown_finder` | The `finderId` is not served. | Use an ID from the definition. |
+| 413 | Body over 6 MB. | Send fewer resources or datapoints. Do not resend. |
+| 503 whose issue says the answer is too large to return | The response would pass the size limit. | Send fewer resources per call. Do not retry unchanged. |
+| 429 or any other 503 | Throttled or a CloudFix fault. | Wait 30 seconds and retry unchanged, at most 3 times. |
+
+Stop after three refusals of one request and report the last error as it is. Do not replace the API's verdict with your own analysis.
+
+## What to keep
+
+One run directory with `openapi.json`, each raw AWS answer, each `request-<finderId>-<n>.json` and `response-<finderId>-<n>.json`, and the cost query with its result. The response is an assessment v1 document with `run.mode` `api`; a consumer reads it like a result of the local CloudFix skills.
