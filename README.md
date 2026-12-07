@@ -62,4 +62,4 @@ These commands stop if the destination already exists and include the licence in
 
 The [CloudFix AI Public Preview License](LICENSE) permits free use to assess and optimize AWS accounts you own or are authorized to manage. Redistribution and offering the package as a hosted service are reserved to the rights holders. This is a source-available preview, not an open-source licence.
 
-For more AWS optimization options, see [CloudFix](https://cloudfix.com/). This local skill requires no CloudFix registration.
+For more AWS optimization options, see [CloudFix](https://cloudfix.com/agent/). This local skill requires no CloudFix registration.
