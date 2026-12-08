@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Assess CloudFront distributions for cache behaviors that leave compression off, with the customer's own AWS read access.
 Standard library only; AWS reads go through the AWS CLI v2. The rules are the ones in ../references/.
-This finder estimates no savings: the result is always technical_only.
+CloudFix tracks no savings for this best practice. The default public_prices mode prices the finder's own 65% model on the measured
+download volume at the AWS list price, as an estimate CloudFix does not track; technical_only gives the checks alone.
 Exit 0: complete. Exit 2: the run is partial (evidence missing, a read failed or the self-check found a problem). Exit 1: the run failed."""
 import argparse
 import datetime
@@ -16,11 +17,12 @@ import traceback
 from decimal import Decimal, ROUND_HALF_UP
 
 # Skill constants the shared skeleton reads.
-MODE_FLAG, PRICING_MODES = "--economics-mode", ("technical_only", "supplied")
+MODE_FLAG, PRICING_MODES = "--economics-mode", ("public_prices", "technical_only", "supplied")
 RESOURCE_NOUN, EMPTY_INVENTORY_NOUN = "distribution", "distributions"
 REPORT_FOOTER = "Nothing was executed, and no saving is established or realized. Full result: `assessment.json`; evidence: `evidence/`."
 ALLOWED_READS = frozenset({("sts", "GetCallerIdentity"), ("cloudfront", "ListDistributions"), ("cloudfront", "GetDistributionConfig"),
-                           ("cloudfront", "GetCachePolicy"), ("cloudfront", "ListTagsForResource"), ("cloudwatch", "GetMetricData")})  # the finder's assessment reads; aws() refuses anything else
+                           ("cloudfront", "GetCachePolicy"), ("cloudfront", "ListTagsForResource"), ("cloudwatch", "GetMetricData"),
+                           ("pricing", "GetProducts")})  # the finder's assessment reads and the list price; aws() refuses anything else
 
 # --- shared skeleton (identical in every CloudFix skill script) ---
 # Reads the skill constants declared above it (MODE_FLAG, PRICING_MODES, RESOURCE_NOUN, EMPTY_INVENTORY_NOUN, REPORT_FOOTER, ALLOWED_READS)
@@ -209,6 +211,18 @@ def self_check(out_dir):
                 problems.append("evidence reference does not resolve: " + reference)
     return problems
 
+LIST_PRICE_CODES = frozenset(("AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "UnauthorizedException", "DataUnavailableException"))
+
+def list_price_fallback(failure):
+    """(allowed, note) under --allow-public-fallback: AWS list prices stand in for a denied read or a billing answer without a usable rate, never for
+    an error a rerun may fix (a throttle, a timeout, an expired session, unusable output) or for a read a replay folder does not hold."""
+    code = (failure.get("error") or {}).get("code")
+    if code:
+        return code in LIST_PRICE_CODES, None if code in LIST_PRICE_CODES else "Billing returned %s, an error that a rerun may fix, so AWS list prices do not stand in: rerun the check." % code
+    if failure.get("unread") or "missing" in failure:
+        return False, None
+    return (True, None) if failure.get("kind") == "missing_evidence" else (False, "Billing returned data the method cannot use, so AWS list prices do not stand in: check the saved response and rerun.")
+
 def display_id(row):
     """The Resource cell of the report tables."""
     return row["id"]
@@ -241,9 +255,10 @@ def report_table(assessment):
     if recommended:
         if totals.get("basis"):
             period = next((row["costs"]["source_period"] for row in recommended if row["costs"].get("source_period")), {"start": "?", "end": "?"})
-            caption = {"public_price": "AWS public prices", "caller_supplied": "Supplied prices", "resource_billed": "Billed costs",
-                       "account_effective_rate": "Account and region effective billing rate for %s to %s (end exclusive)" % (period["start"][:10], period["end"][:10])}
-            lines += ["", caption[totals["basis"]] + "; estimate for the proposed configuration. Currency: %s." % totals["currency"]]
+            caption = {"public_price": "Priced at AWS list price (AWS public prices)", "caller_supplied": "Supplied prices", "resource_billed": "Priced at your billed rate (billed costs)",
+                       "account_effective_rate": "Priced at your billed rate (account and region effective billing rate for %s to %s, end exclusive)" % (period["start"][:10], period["end"][:10])}
+            notes = "".join("; " + note for note in assessment.get("details", {}).get("price_notes") or [])  # what the label alone does not say: a fallback, a default rate
+            lines += ["", caption[totals["basis"]] + notes + "; estimate for the proposed configuration. Currency: %s." % totals["currency"]]
         lines += ["", "| Resource | Region | Proposed change | Current per year | After per year | Savings per year |", "| --- | --- | --- | ---: | ---: | ---: |"]
         lines += ["| %s | %s | %s | %s | %s | %s |" % (display_id(row), row["resource"]["region"], describe_change(row), amount(row["costs"].get("current_annual")),
                   amount(row["costs"].get("target_annual")), amount(row["costs"].get("annual_savings"))) for row in included[:25]]
@@ -272,7 +287,7 @@ def report_table(assessment):
     lines += report_notes(assessment) + [""] + ["- " + text for text in assessment.get("qualifications", [])]
     lines += ["- Run-level %s: %s" % (issue["kind"].replace("_", " "), issue["message"]) for issue in assessment["issues"]
               if issue.get("resource_id") is None and issue["kind"] != "qualification"]
-    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?"]
+    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account? (It requires a small install: an AWS CloudFormation stack with read-only roles, about 5 minutes.)"]
     return "\n".join(lines) + "\n"
 
 def row_reason(row, assessment):
@@ -388,14 +403,17 @@ CACHING_DISABLED_NAME, HISTORY_DAYS, METRIC_BATCH = "Managed-CachingDisabled", 1
 DEFAULT_CONFIGURATION = {"resourceCostThreshold": 0}
 NO_HISTORY = "CloudFix recommendation history is not available to a standalone run."
 CONFIG_REQUIRED, POLICY_REQUIRED = ("CallerReference", "Origins", "DefaultCacheBehavior", "Comment", "Enabled"), ("Id", "LastModifiedTime", "CachePolicyConfig")
+# The finder's CUR query: estimated_savings = ROUND(0.65 * weekly Data Transfer cost / 7 * 365, 2) (finder/AthenaCUR.ts). It then reports 0.
+MODEL_FACTOR, BYTES_PER_GB = Decimal("0.65"), 1024 ** 3  # AWS bills data transfer per GB of 2^30 bytes
+PRICE_PARAMS = {"ServiceCode": "AmazonCloudFront", "Filters": [{"Type": "TERM_MATCH", "Field": "usagetype", "Value": "US-DataTransfer-Out-Bytes"}], "MaxResults": 1}
 
 def add_skill_arguments(parser):
-    # CloudFront is global: the endpoint region defaults, and the mode defaults because this finder estimates no savings.
-    parser.set_defaults(region="us-east-1", economics_mode="technical_only")
+    # CloudFront is global: the endpoint region defaults. The mode defaults to the list-price estimate of the finder's model.
+    parser.set_defaults(region="us-east-1", economics_mode="public_prices")
     parser.epilog = "A replay takes the assessment time from the saved run-metadata.json; --as-of with --replay is refused."
     parser.add_argument("--distribution-id", action="append", help="assess this distribution (repeatable); default: every distribution in the account")
     parser.add_argument("--resource-cost-threshold", type=float, help="tenant setting, only when the user supplies it; default 0")
-    parser.add_argument("--no-download-traffic", action="store_true", help="skip the optional CloudWatch BytesDownloaded observation")
+    parser.add_argument("--no-download-traffic", action="store_true", help="skip the CloudWatch BytesDownloaded read (technical_only; public_prices needs it)")
 
 def describe_change(row):
     counts, behaviors = row["checks"][2]["value"], row["recommendation"]["parameters"]["behaviors"]
@@ -529,15 +547,48 @@ def collect_traffic(evidence, ids, week, profile):
                     merged["status"] = result.get("StatusCode")
         if fault:
             problem = "GetMetricData failed: %s: %s" % (fault["error"]["code"], fault["error"]["message"]) if "error" in fault else "A page of the requested GetMetricData read is missing."
-        if problem:  # the optional observation costs its own note: every volume of this request is unknown, and no decision changes
+        if problem:  # every volume of this request is unknown: a note in technical_only, needs_evidence for a passing row in public_prices
             failure = problem
             for query in queries:
                 results.pop(query["Id"], None)
     return results, failure
 
+def list_price(evidence, profile):
+    """The first-tier USD price per GB of CloudFront data transfer out from United States edge locations: (price, provenance, failure)."""
+    record, position = evidence.read("pricing", "pricing", "GetProducts", PRICE_PARAMS, "us-east-1", profile)
+    if record is None:
+        return None, None, {"missing": position}
+    if "error" in record:
+        return None, None, {"error": record["error"], "ref": evidence.ref("pricing", position)}
+    fail = lambda code, message: (None, None, {"error": {"code": code, "message": message}, "ref": evidence.ref("pricing", position)})
+    listed = record["output"].get("PriceList") or []
+    if len(listed) > 1 or record["output"].get("NextToken"):  # MaxResults 1: a second product means the filter no longer names one price
+        return fail("AmbiguousPrice", "GetProducts returned more than one product for US-DataTransfer-Out-Bytes, so the list price is not one known value.")
+    try:  # not the Pricing JSON: a failed lookup, not "no price"; str() refuses a JSON true, which Decimal reads as 1
+        found = [(item, key, dimension, Decimal(str(dimension["pricePerUnit"]["USD"]))) for item in map(json.loads, listed)
+                 for term in (item.get("terms", {}).get("OnDemand") or {}).values() for key, dimension in (term.get("priceDimensions") or {}).items()
+                 if dimension.get("unit") == "GB" and dimension.get("beginRange") == "0" and dimension.get("pricePerUnit", {}).get("USD") is not None]
+    except (ValueError, TypeError, AttributeError, ArithmeticError) as fault:
+        return fail("InvalidPriceList", "GetProducts returned a PriceList entry that could not be read (%s)." % fault)
+    if not found:
+        return fail("NoPrice", "GetProducts returned no first-tier USD price per GB for US-DataTransfer-Out-Bytes.")
+    item, key, dimension, price = found[0]
+    if not (price.is_finite() and price > 0):  # a price of 0 would state a $0.00 saving as if it were measured
+        return fail("InvalidPriceList", "GetProducts returned a first-tier price of %s USD per GB, which is not a positive number." % dimension["pricePerUnit"]["USD"])
+    return price, {"sku": item.get("product", {}).get("sku"), "dimension": key, "description": dimension.get("description"),
+                   "evidence_ref": evidence.ref("pricing", position, "/output")}, None
+
+def estimate(bytes_downloaded, price):
+    """The finder's annualization (/ 7 * 365) and 65% factor, on one week's downloads at the list price, each rounded to cents as the finder rounds."""
+    weekly = Decimal(repr(bytes_downloaded)) / BYTES_PER_GB * price
+    cents = lambda amount: float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    current, savings = cents(weekly / 7 * 365), cents(MODEL_FACTOR * weekly / 7 * 365)
+    return current, savings, {"gb": float(Decimal(repr(bytes_downloaded)) / BYTES_PER_GB), "price_per_gb": float(price), "factor": float(MODEL_FACTOR),
+                              "current_annual": "ROUND(bytesDownloaded / 2^30 * pricePerGb / 7 * 365, 2)", "annual_savings": "ROUND(0.65 * bytesDownloaded / 2^30 * pricePerGb / 7 * 365, 2)"}
+
 def report_headline(assessment, recommended):
-    discovered = assessment["coverage"]["discovered_count"]
-    return "**Savings not established. Compression is recommended for %d of %s distributions.**" % (len(recommended), "unknown" if discovered is None else discovered)
+    discovered, lead = assessment["coverage"]["discovered_count"], "Savings not established" if recommended or assessment["run"]["status"] != "complete" else "Checked, nothing to recommend"
+    return "**%s. Compression is recommended for %d of %s distributions.**" % (lead, len(recommended), "unknown" if discovered is None else discovered)  # a complete run decided every distribution
 
 def report_context(assessment):
     coverage, scope, run, metadata = (assessment[key] for key in ("coverage", "scope", "run", "run_metadata"))
@@ -548,6 +599,9 @@ def report_context(assessment):
         {"self_check": "self-check", "independent_review": "independent review", "none": "not verified"}[assessment["verification"]["method"]]), "",
         "Technical assessment only: no prices were requested. CloudFix does not track savings for this best practice, so no saving is estimated."
         if metadata["economics_mode"] == "technical-only" else
+        "CloudFix model estimate, not tracked by CloudFix: 65%% of each distribution's downloads in the billing week %s to %s at the AWS list price, annualized as the finder annualizes." % tuple(
+            day[:10] for day in billing_week(parse_time(run["observed_at"])))
+        if metadata["economics_mode"] == "public-prices" else
         "Costs were supplied, and this finder estimates no savings: CloudFix does not track savings for this best practice, so the supplied amounts are context, not a saving."]
 
 def report_notes(assessment):
@@ -614,6 +668,9 @@ def run(args):
     if selection is not None and not (isinstance(selection, list) and all(isinstance(item, str) and re.fullmatch(r"[A-Z0-9]+", item) for item in selection)):
         raise InputError("A distribution id is uppercase letters and digits only: %s" % json.dumps(selection))
     selection = list(dict.fromkeys(selection)) if selection else selection  # a replayed request may repeat an id
+    public = request["economics_mode"] == "public_prices"
+    if public and not want_traffic:
+        raise InputError("--economics-mode public_prices prices the measured downloads: drop --no-download-traffic, or use --economics-mode technical_only")
     supplied = evidence.files.get("supplied-costs") if request["economics_mode"] == "supplied" else None
     if request["economics_mode"] == "supplied":
         if supplied is None:
@@ -625,7 +682,7 @@ def run(args):
     assessment = {
         "schema_version": "1.0", "skill": {"id": SKILL_ID, "revision": skill_revision(), "source_ref": None},
         "run": {"observed_at": metadata["asOf"], "mode": "local_code", "status": "complete"},
-        "scope": {"account_id": None, "regions": ["global"], "resource_ids": selection, "pricing_mode": "technical_only"},
+        "scope": {"account_id": None, "regions": ["global"], "resource_ids": selection, "pricing_mode": "public_prices" if public else "technical_only"},
         "coverage": {"inventory_complete": False, "discovered_count": None, "assessed_count": None, "unassessed_ids": []},
         "findings": [], "totals": {"decision_counts": {"recommended": 0, "not_recommended": 0, "needs_evidence": 0, "error": 0}, "annual_savings": None,
                                    "reason_not_totaled": "Technical assessment only; savings were not estimated."},
@@ -652,7 +709,7 @@ def run(args):
     assessment["scope"]["account_id"] = account
     # 2. inventory: every ListDistributions page, or the selection
     if selection is None:
-        ids, params, dropped, seen = [], {}, 0, set()
+        ids, params, dropped, seen, unread = [], {}, 0, set(), []
         while True:
             record, position = evidence.read("list-distributions", "cloudfront", "ListDistributions", params, region, profile)
             if record is None:
@@ -675,6 +732,7 @@ def run(args):
                 kept = isinstance(item, dict) and item.get("Id") is not None and item.get("Enabled") is not None
                 ids += [item["Id"]] if kept else []
                 dropped += not kept
+                unread += [] if kept else [item.get("Id") if isinstance(item, dict) else None]
             if not listing.get("IsTruncated"):
                 break
             seen.add(marker)
@@ -683,14 +741,20 @@ def run(args):
         if dropped:
             qualifications.append("%d returned distribution records lacked Id or Enabled and were not assessed; a parsing omission, not a deletion." % dropped)
         ids = list(dict.fromkeys(ids))
+        unchecked = sum(item is None or item not in ids for item in unread)  # a dropped duplicate of a listed distribution is still checked
     else:
-        ids = selection
+        ids, unchecked = selection, 0
     unmatched = sorted(set(supplied_rows) - set(ids))
     if unmatched:
         qualifications.append("Supplied cost rows for distributions outside the assessed inventory were not used: " + ", ".join(unmatched))
     if not ids:
-        assessment["coverage"] = {"inventory_complete": True, "discovered_count": 0, "assessed_count": 0, "unassessed_ids": []}
-        qualifications.append("A completed inventory returned no distributions in account %s." % account)
+        assessment["coverage"] = {"inventory_complete": not unchecked, "discovered_count": 0, "assessed_count": 0, "unassessed_ids": []}
+        if unchecked:  # records came back but none could be read: never "no distributions found"
+            assessment["run"]["status"] = "partial"
+            issues.append({"kind": "read_error", "stage": "collection", "message": "No distribution was assessed: all %d returned distribution records lacked Id or Enabled." % unchecked,
+                           "request": {"kind": "aws_read", "name": "ListDistributions", "service": "cloudfront", "region": region, "parameters": {}}})
+        else:
+            qualifications.append("A completed inventory returned no distributions in account %s." % account)
         return finish(out_dir, evidence, assessment)
     # configuration and tags per distribution, then every unique cache policy, then the optional traffic observation
     configs, tags, policies, wanted = {}, {}, {}, {}
@@ -716,6 +780,12 @@ def run(args):
                            "message": "Download volume for %s is unknown: %s" % (distribution_id, traffic[distribution_id][0]["reason"]),
                            "request": {"kind": "aws_read", "name": "GetMetricData", "service": "cloudwatch", "region": region,
                                        "parameters": {"MetricDataQueries": "AWS/CloudFront BytesDownloaded for " + distribution_id, "StartTime": week[0], "EndTime": week[1]}}})
+    price, provenance, price_failure = list_price(evidence, profile) if public else (None, None, None)
+    price_request = {"kind": "aws_read", "name": "GetProducts", "service": "pricing", "region": "us-east-1", "parameters": PRICE_PARAMS}
+    if price_failure:
+        issues.append(dict({"kind": "missing_evidence" if price_failure.get("missing") else "read_error", "stage": "costing", "request": price_request,
+                            "message": "The CloudFront list price could not be read%s." % ("" if price_failure.get("missing") else ": %s: %s" % (price_failure["error"]["code"], price_failure["error"]["message"]))},
+                           **({"evidence_refs": [price_failure["ref"]]} if price_failure.get("ref") else {})))
     # 3. one finding per distribution
     findings, batch = [], []
     for distribution_id in ids:
@@ -781,9 +851,16 @@ def run(args):
                 checks.append(("ExcludeCacheAndCompression", counts["cachingDisabledPolicyCount"] == 0 and counts["compressionDisabledBehaviorCount"] > 0, counts, rule3_reason(counts, caching_off)))
                 if odd_types:
                     qualifications.append("%s: a Compress value is not a boolean (%s); it was counted by JavaScript truthiness." % (distribution_id, ", ".join(sorted({t.__name__ for t in odd_types}))))
-        # rule 4 needs a known annual cost; the result stays technical_only whatever was asked for
+        # rule 4 needs a known annual cost: the list-price estimate in public_prices mode, a supplied cost in supplied mode
+        observed = traffic.get(distribution_id, ({},))[0].get("bytesDownloaded")
+        priced = estimate(observed, price) if public and price is not None and observed is not None else None
+        no_price = (None if priced or not public else "The CloudFront list price could not be read, so no annual cost was estimated." if price is None
+                    else "Download volume for the billing week is unknown, so no annual cost was estimated: %s." % traffic.get(distribution_id, ({},))[0].get("reason", "not read").rstrip("."))
         if stop:
             checks.append(("MaximumSavings", None, None, stop))
+        elif public:
+            checks.append(("MaximumSavings", None, None, no_price) if no_price else
+                          ("MaximumSavings", 0 <= priced[0], {"annualSavings": 0, "annualCost": priced[0]}, "Annual cost %s is negative." % js_number(priced[0])))
         elif supplied_row is None:
             checks.append(("MaximumSavings", None, None, "Annual cost was not requested in technical_only mode." if supplied is None else "No supplied cost for this distribution."))
         elif not known_cost:
@@ -824,6 +901,13 @@ def run(args):
                            "request": {"kind": "aws_read", "name": name, "service": "cloudfront", "region": region, "parameters": params}})
         issues += [{"kind": "missing_evidence", "stage": "collection", "resource_id": distribution_id, "message": "The %s response for %s was not supplied." % (name, distribution_id), "request": request_} for name, request_ in missing]
         decision = "not_recommended" if any(row["status"] == "fail" for row in rows) else "error" if read_errors else "needs_evidence" if missing else "recommended"
+        if decision == "recommended" and no_price:  # a priced mode states a price on every recommendation; the technical verdict alone is technical_only's
+            decision = "needs_evidence"
+            issues.append({"kind": "missing_evidence", "stage": "costing", "resource_id": distribution_id, "message": "%s passes the checks, but %s%s" % (
+                distribution_id, no_price[0].lower() + no_price[1:], " Rerun with --economics-mode technical_only for the technical verdict alone."),
+                "request": (price_failure or {}).get("missing") or price_request if price is None else
+                {"kind": "aws_read", "name": "GetMetricData", "service": "cloudwatch", "region": region,
+                 "parameters": {"MetricDataQueries": "AWS/CloudFront BytesDownloaded for " + distribution_id, "StartTime": week[0], "EndTime": week[1]}}})
         finding = {"id": distribution_id, "resource": {"id": distribution_id, "type": RESOURCE_TYPE, "region": "global"}, "decision": decision, "checks": rows}
         if decision == "recommended":
             finding["recommendation"] = {"action": "enable_compression", "parameters": {"distribution_id": distribution_id, "compress": True, "behaviors": disabled}}
@@ -831,6 +915,15 @@ def run(args):
             details["provisional_parameters"] = {"distribution_id": distribution_id, "compress": True, "behaviors": disabled}
             finding.update({"technical_eligibility": "eligible"} if decision == "not_recommended" else {})
         costs = {"status": "not_calculated"}
+        if priced:
+            current, savings, expression = priced
+            costs = {"status": "not_calculated", "basis": "public_price", "currency": "USD", "current_annual": current}
+            if decision == "recommended":
+                costs = {"status": "calculated", "basis": "public_price", "estimation_method": "model_estimate", "currency": "USD", "source_period": {"start": week[0], "end": week[1]},
+                         "current_annual": current, "target_annual": float(Decimal(repr(current)) - Decimal(repr(savings))), "annual_savings": savings}
+            details["public_price_estimate"] = {"label": "CloudFix model estimate, not tracked by CloudFix", "tracked_by_cloudfix": False, "native_final_annual_savings": 0,
+                                                "bytes_downloaded": observed, "week": {"start": week[0], "end": week[1]}, "expression": expression, "price_provenance": provenance}
+            refs.append(provenance["evidence_ref"])
         if known_cost and math.isfinite(cost):
             costs.update(basis="caller_supplied", currency=supplied.get("currency"), current_annual=cost)
             costs.update({"source_period": supplied["period"]} if supplied.get("period") else {})
@@ -841,7 +934,14 @@ def run(args):
     unassessed = [row["id"] for row in findings if row["decision"] in ("needs_evidence", "error")]
     assessment["totals"]["decision_counts"] = {d: sum(row["decision"] == d for row in findings) for d in ("recommended", "not_recommended", "needs_evidence", "error")}
     assessment.update(findings=findings, coverage={"inventory_complete": selection is None or all(configs[i][0] is not None and ("output" in configs[i][0] or configs[i][0]["error"]["code"] == "NoSuchDistribution") for i in ids), "discovered_count": len(ids), "assessed_count": len(findings) - len(unassessed), "unassessed_ids": unassessed})
-    assessment["run"]["status"] = "complete" if not unassessed else "partial"
+    assessment["run"]["status"] = "complete" if not unassessed and not unchecked else "partial"  # a returned record that could not be read was not checked
+    recommended = [row for row in findings if row["decision"] == "recommended"]
+    if public and recommended:  # every recommended row is priced in this mode; the total adds them
+        assessment["totals"].update(basis="public_price", estimation_method="model_estimate", currency="USD",
+                                    **{field: float(sum(Decimal(repr(row["costs"][field])) for row in recommended)) for field in ("current_annual", "target_annual", "annual_savings")})
+        del assessment["totals"]["reason_not_totaled"]
+    elif public:
+        assessment["totals"]["reason_not_totaled"] = "No distribution is recommended with an estimate."
     if supplied is not None:
         included = [row for row in findings if row["decision"] == "recommended" and row["details"].get("historical_cur_illustration")]
         def total(field):  # null when no row is included or an included amount is unknown: neither is a total of 0
@@ -854,6 +954,10 @@ def run(args):
                                              "native_final_annual_savings": 0}
     below = [row["id"] for row in findings if math.isfinite(row["costs"].get("current_annual", math.nan)) and row["costs"]["current_annual"] <= threshold]
     qualifications += [
+        ("CloudFix model estimate, not tracked by CloudFix. The finder computes 65%% of one billing week of Data Transfer cost, annualized, and then reports 0 because savings tracking is disabled. "
+         "Here that week's cost is the distribution's BytesDownloaded at the AWS list price for United States edge locations, first 10 TB tier (%s USD per GB); "
+         "other edge locations cost the same or more, higher volume tiers and discounts cost less, and the free tier is not applied." % (js_number(float(price)) if price is not None else "unknown"))
+        if public else
         "Technical assessment only. CloudFix does not track savings for this best practice; its savings value of 0 means tracking is disabled, not that the saving is zero.",
         "Actual cost reduction depends on traffic compressibility, content already compressed, cache behavior and the pricing plan. None were measured."]
     qualifications += ["Supplied costs are one billing week of Data Transfer cost, annualized; the 65% figure is an unverified model, never a saving."] if supplied is not None else []
@@ -862,11 +966,13 @@ def run(args):
                            "Only the selected distributions were assessed; this is not an account-wide inventory.") +
                           (" BytesDownloaded observations for the billing week %s to %s count GET and HEAD downloads only, not all billed Data Transfer." % (week[0][:10], week[1][:10]) if want_traffic else "") +
                           " CloudFix discovery requires that week's annualized data-transfer cost to exceed the tenant's resourceCostThreshold, " +
-                          ("which this run could not apply without billing data, so a distribution listed here may still be absent from CloudFix." if supplied is None else
-                           "which is a discovery gate, not a check. Against the recorded threshold %s, the supplied annual cost of %s is at or below it, which CloudFix discovery does not list; "
-                           "a distribution without a supplied annual cost may still be absent from CloudFix." % (js_number(threshold), ", ".join(below) or "no distribution")))
-    assessment["verification"]["summary"] = ("Recomputed the decision counts from the saved rows, confirmed the null total and opened every evidence reference after writing the files. "
-                                             "Rule 3 counts come from the saved configurations and policies in evidence/. AWS was not re-read; workload safety was not assessed.")
+                          ("which this run could not apply without billing data, so a distribution listed here may still be absent from CloudFix." if supplied is None and not public else
+                           "which is a discovery gate, not a check. Against the recorded threshold %s, the %s annual cost of %s is at or below it, which CloudFix discovery does not list; "
+                           "a distribution without a %s annual cost may still be absent from CloudFix." % (js_number(threshold), "estimated" if public else "supplied",
+                           ", ".join(below) or "no distribution", "estimated" if public else "supplied")))
+    assessment["verification"]["summary"] = ("Recomputed the decision counts from the saved rows, confirmed the %s and opened every evidence reference after writing the files. "
+                                             "Rule 3 counts come from the saved configurations and policies in evidence/. AWS was not re-read; workload safety was not assessed." % (
+                                             "null total" if assessment["totals"].get("annual_savings") is None else "total"))
     return finish(out_dir, evidence, assessment)
 
 if __name__ == "__main__":

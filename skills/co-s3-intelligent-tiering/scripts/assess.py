@@ -210,6 +210,18 @@ def self_check(out_dir):
                 problems.append("evidence reference does not resolve: " + reference)
     return problems
 
+LIST_PRICE_CODES = frozenset(("AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "UnauthorizedException", "DataUnavailableException"))
+
+def list_price_fallback(failure):
+    """(allowed, note) under --allow-public-fallback: AWS list prices stand in for a denied read or a billing answer without a usable rate, never for
+    an error a rerun may fix (a throttle, a timeout, an expired session, unusable output) or for a read a replay folder does not hold."""
+    code = (failure.get("error") or {}).get("code")
+    if code:
+        return code in LIST_PRICE_CODES, None if code in LIST_PRICE_CODES else "Billing returned %s, an error that a rerun may fix, so AWS list prices do not stand in: rerun the check." % code
+    if failure.get("unread") or "missing" in failure:
+        return False, None
+    return (True, None) if failure.get("kind") == "missing_evidence" else (False, "Billing returned data the method cannot use, so AWS list prices do not stand in: check the saved response and rerun.")
+
 def display_id(row):
     """The Resource cell of the report tables."""
     return row["id"]
@@ -242,9 +254,10 @@ def report_table(assessment):
     if recommended:
         if totals.get("basis"):
             period = next((row["costs"]["source_period"] for row in recommended if row["costs"].get("source_period")), {"start": "?", "end": "?"})
-            caption = {"public_price": "AWS public prices", "caller_supplied": "Supplied prices", "resource_billed": "Billed costs",
-                       "account_effective_rate": "Account and region effective billing rate for %s to %s (end exclusive)" % (period["start"][:10], period["end"][:10])}
-            lines += ["", caption[totals["basis"]] + "; estimate for the proposed configuration. Currency: %s." % totals["currency"]]
+            caption = {"public_price": "Priced at AWS list price (AWS public prices)", "caller_supplied": "Supplied prices", "resource_billed": "Priced at your billed rate (billed costs)",
+                       "account_effective_rate": "Priced at your billed rate (account and region effective billing rate for %s to %s, end exclusive)" % (period["start"][:10], period["end"][:10])}
+            notes = "".join("; " + note for note in assessment.get("details", {}).get("price_notes") or [])  # what the label alone does not say: a fallback, a default rate
+            lines += ["", caption[totals["basis"]] + notes + "; estimate for the proposed configuration. Currency: %s." % totals["currency"]]
         lines += ["", "| Resource | Region | Proposed change | Current per year | After per year | Savings per year |", "| --- | --- | --- | ---: | ---: | ---: |"]
         lines += ["| %s | %s | %s | %s | %s | %s |" % (display_id(row), row["resource"]["region"], describe_change(row), amount(row["costs"].get("current_annual")),
                   amount(row["costs"].get("target_annual")), amount(row["costs"].get("annual_savings"))) for row in included[:25]]
@@ -273,7 +286,7 @@ def report_table(assessment):
     lines += report_notes(assessment) + [""] + ["- " + text for text in assessment.get("qualifications", [])]
     lines += ["- Run-level %s: %s" % (issue["kind"].replace("_", " "), issue["message"]) for issue in assessment["issues"]
               if issue.get("resource_id") is None and issue["kind"] != "qualification"]
-    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?"]
+    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account? (It requires a small install: an AWS CloudFormation stack with read-only roles, about 5 minutes.)"]
     return "\n".join(lines) + "\n"
 
 def row_reason(row, assessment):
@@ -409,7 +422,7 @@ ECONOMICS_INPUT = {"kind": "input", "name": "economics"}
 
 def add_skill_arguments(parser):
     parser.add_argument("--billing-profile", help="AWS CLI profile for Cost Explorer (default: --profile)")
-    parser.add_argument("--allow-public-fallback", action="store_true", help="the customer asked for billed costs if possible, otherwise public prices")
+    parser.add_argument("--allow-public-fallback", action="store_true", help="billed costs if possible, otherwise public prices")
     parser.add_argument("--bucket", action="append", help="assess this bucket (repeatable); default: every bucket in the regional listing")
     parser.add_argument("--workers", type=int, default=16, help="concurrent AWS CLI calls for the per-bucket reads (default 16)")
 
@@ -421,7 +434,9 @@ def skill_revision():
         return re.search(r'^  version: "([^"]+)"', handle.read(), re.M).group(1)
 
 def report_headline(assessment, recommended):
-    return "**Savings not established.**" if not recommended else "**%d opportunities found; savings not totaled.**" % len(recommended)
+    if not recommended:  # a complete run decided every resource: it checked them and recommends none
+        return "**Checked, nothing to recommend.**" if assessment["run"]["status"] == "complete" else "**Savings not established.**"
+    return "**%d opportunities found; savings not totaled.**" % len(recommended)
 
 def report_context(assessment):
     scope, coverage, run, totals = assessment["scope"], assessment["coverage"], assessment["run"], assessment["totals"]
@@ -711,11 +726,11 @@ def collect_cost_explorer(evidence, account, region, as_of, profile):
     common = [{"Dimensions": {"Key": key, "Values": [value]}} for key, value in (("LINKED_ACCOUNT", account), ("REGION", region), ("SERVICE", "Amazon Simple Storage Service"), ("RECORD_TYPE", "Usage"))]
     identity, position = evidence.read("cost-explorer", "sts", "GetCallerIdentity", {}, "us-east-1", profile)
     if identity is None or "error" in identity:
-        return None, {"kind": "missing_evidence" if identity is None else "read_error", "message": "The billing identity could not be verified.", "error": (identity or {}).get("error"),
+        return None, {"kind": "missing_evidence" if identity is None else "read_error", "unread": identity is None, "message": "The billing identity could not be verified.", "error": (identity or {}).get("error"),
                       "ref": evidence.ref("cost-explorer", 0) if identity else None, "request": position if identity is None else {"kind": "aws_read", "name": "GetCallerIdentity", "service": "sts", "region": "us-east-1"}}
     def fail(operation, message, failure, pages):
         request = failure["missing"] if failure and failure.get("missing") else {"kind": "aws_read", "name": operation, "service": "ce", "region": "us-east-1"}
-        return None, {"kind": "missing_evidence" if failure and failure.get("missing") else "read_error", "message": message, "error": (failure or {}).get("error"),
+        return None, {"kind": "missing_evidence" if failure and failure.get("missing") else "read_error", "unread": bool(failure and failure.get("missing")), "message": message, "error": (failure or {}).get("error"),
                       "ref": failure["ref"] if failure and failure.get("ref") else (evidence.ref("cost-explorer", pages[-1][1]) if pages else None), "request": request}
     values = {"TimePeriod": window, "Dimension": "USAGE_TYPE", "Context": "COST_AND_USAGE", "SearchString": "TimedStorage", "Filter": {"And": common}}
     pages, failure = evidence.pages("cost-explorer", "ce", "GetDimensionValues", values, "us-east-1", profile, token="NextPageToken")
@@ -836,6 +851,9 @@ def assess_row(bucket, present, reads, reduced, resource, boundary):
     if not present:
         return stop("ResourceExists", "fail", {"resourceId": bucket}, "The regional bucket listing does not hold %s." % bucket)
     checks.append(("ResourceExists", "pass", {"resourceId": bucket}, None))
+    if reads.get("unread"):  # an empty bucket: the configuration was not read, and the row stops at HasObjectMetrics below
+        checks += [(name, "not_evaluated", None, "Not read: the size metrics show 0.00 GiB in every storage class, so HasObjectMetrics cannot pass.") for name in CHECK_NAMES[2:8]]
+        return assess_metrics(bucket, reduced, resource, checks, quals, stop)
     lifecycle, config = reads.get("lifecycle", {}), reads.get("intelligent-tiering", {})
     error = lifecycle.get("error")
     if error and (error["code"] == "NoSuchBucket" or (error["code"] == "AccessDenied" and "resource-based policy" in error["message"])):
@@ -879,6 +897,10 @@ def assess_row(bucket, present, reads, reduced, resource, boundary):
         quals.append("Tags were not read: %s." % tags["error"]["code"])
     elif any(tag.get("Key") == "dont_fix_it" for output in tags.get("outputs", []) for tag in output.get("TagSet") or []):
         quals.append("The bucket carries a dont_fix_it tag: a user constraint to surface before any proposal.")
+    return assess_metrics(bucket, reduced, resource, checks, quals, stop)
+
+def assess_metrics(bucket, reduced, resource, checks, quals, stop):
+    """Orders 9 to 12 of assess_row."""
     if reduced is None:
         return stop("HasObjectMetrics", "not_evaluated", None, "The GetMetricData responses for this bucket were not supplied.")
     if reduced["fault"]:
@@ -962,15 +984,20 @@ def run(args):
             return 1
         evidence.directory = os.path.join(args.out, "evidence")
     else:
+        no_curl = None
         if args.pricing_mode == "public_prices" or (args.pricing_mode == "billing" and args.allow_public_fallback):
             try:  # the public catalog is read with curl; its absence must show before the AWS reads, not after them
                 subprocess.run(["curl", "--version"], capture_output=True, timeout=30)
             except (OSError, subprocess.TimeoutExpired):
-                raise InputError("curl is required to read the public AWS price list in this mode (no curl on PATH). Install it, choose another --pricing-mode, or follow references/guided.md.")
+                if args.pricing_mode == "public_prices":
+                    raise InputError("curl is required to read the public AWS price list in this mode (no curl on PATH). Install it, choose another --pricing-mode, or follow references/guided.md.")
+                # billing still runs; only the list-price fallback needs the catalog
+                args.allow_public_fallback, no_curl = False, "curl is not on PATH, so AWS list prices could not stand in for billed costs. Install curl and rerun if billing gives no rate."
         evidence = Evidence(os.path.join(args.out, "evidence"), False)
         metadata = {"skill_revision": None, "accountId": args.account, "region": args.region, "asOf": iso_js(parse_time(args.as_of) if args.as_of else datetime.datetime.now(datetime.timezone.utc)), "evaluation_timezone": "UTC",
                     "configuration": {"minimalSavings": MINIMAL_SAVINGS, "minTransitionDays": EARLY_DAYS}, "run_classification": "standard", "public_price_fallback_allowed": bool(args.allow_public_fallback)}
-        request = {"pricing_mode": args.pricing_mode, "resource_ids": args.bucket, "allow_public_fallback": bool(args.allow_public_fallback), "profile": args.profile, "billing_profile": args.billing_profile, "workers": args.workers}
+        request = dict({"pricing_mode": args.pricing_mode, "resource_ids": args.bucket, "allow_public_fallback": bool(args.allow_public_fallback), "profile": args.profile, "billing_profile": args.billing_profile, "workers": args.workers},
+                       **({"fallback_unavailable": no_curl} if no_curl else {}))
         evidence.files["run-metadata"] = {"run_metadata": metadata, "request": request}
         if args.pricing_mode == "supplied":
             if not args.costs:
@@ -1038,7 +1065,11 @@ def run(args):
         assessment["totals"]["decision_counts"]["error"] = len(assessment["findings"])
         assessment["coverage"].update(discovered_count=len(selection or []), assessed_count=0, unassessed_ids=list(selection or []))
         return failed("collection", "The bucket listing was denied or failed.", failure)
-    listed = {bucket["Name"]: bucket for record, _ in pages for bucket in record["output"].get("Buckets") or [] if bucket.get("Name") is not None}
+    entries = [bucket for record, _ in pages for bucket in record["output"].get("Buckets") or []]
+    listed = {bucket["Name"]: bucket for bucket in entries if isinstance(bucket, dict) and bucket.get("Name") is not None}
+    unchecked = sum(not (isinstance(bucket, dict) and bucket.get("Name") is not None) for bucket in entries)  # a returned bucket without a Name was not checked
+    if unchecked:
+        qualifications.append("%d returned bucket records lacked Name and were not assessed; a parsing omission, not a deletion." % unchecked)
     inventory_complete = failure is None
     if failure:
         issues.append({"kind": "missing_evidence", "stage": "collection", "message": "A page of the bucket listing is missing.", "request": failure["missing"]})
@@ -1052,14 +1083,23 @@ def run(args):
     buckets = sorted(dict.fromkeys(selection)) if selection is not None else sorted(named.union(listed))
     present = [bucket for bucket in buckets if bucket in listed]
     if not buckets:
-        assessment["coverage"] = {"inventory_complete": inventory_complete, "discovered_count": 0, "assessed_count": 0, "unassessed_ids": []}
-        assessment["run"]["status"] = "complete" if inventory_complete else "partial"
-        qualifications.append("A completed listing of buckets in %s returned no buckets." % region)
+        assessment["coverage"] = {"inventory_complete": inventory_complete and not unchecked, "discovered_count": 0, "assessed_count": 0, "unassessed_ids": []}
+        assessment["run"]["status"] = "complete" if inventory_complete and not unchecked else "partial"
+        if unchecked:  # records came back but none could be read: never "no buckets found"
+            issues.append({"kind": "read_error", "stage": "collection", "message": "No bucket was assessed: all %d returned bucket records lacked Name." % unchecked,
+                           "request": {"kind": "aws_read", "name": "ListBuckets", "service": "s3api", "region": region, "parameters": {"BucketRegion": region}}})
+        else:
+            qualifications.append("A completed listing of buckets in %s returned no buckets." % region)
         return close()
-    reads = bucket_reads(evidence, buckets, present, region, profile, workers)
     billing = pricing_mode == "billing"
     metrics, id_map = collect_metrics(evidence, present, region, as_of, profile, billing, workers)
     reduced = {bucket: None if metrics[bucket]["missing"] else reduce_metrics(metrics[bucket], billing) for bucket in present}
+    # A bucket whose complete metrics show 0.00 GiB in every storage class cannot pass HasObjectMetrics, so its three configuration reads are not made.
+    # A faulted answer or billed series is not empty: HasObjectMetrics would not fail but end as an error, so an earlier order must still be able to reject the bucket.
+    unread = {bucket for bucket in present if reduced[bucket] is not None and not metrics[bucket]["fault"] and not reduced[bucket]["fault"] and pricing_mode != "supplied"
+              and not any(size > 0 for size in reduced[bucket]["tiers"].values()) and not any(reduced[bucket].get(billed, 0) > 0 for billed in ("standardGbBilled", "standardIaGbBilled"))}
+    reads = bucket_reads(evidence, [bucket for bucket in buckets if bucket not in unread], [bucket for bucket in present if bucket not in unread], region, profile, workers)
+    reads.update({bucket: {"unread": True} for bucket in unread})
     for bucket in present:
         if reduced[bucket] is not None and metrics[bucket]["fault"]:
             reduced[bucket]["fault"] = metrics[bucket]["fault"]
@@ -1069,6 +1109,9 @@ def run(args):
     def holds(bucket, name):
         r = reduced.get(bucket)
         return bool(r) and (r["tiers"]["standardGb" if name == "standard" else "standardIaGb"] > 0 or r.get("standardGbBilled" if name == "standard" else "standardIaGbBilled", 0) > 0)
+    boundary = as_of.replace(hour=0, minute=0, second=0, microsecond=0) + datetime.timedelta(days=EARLY_DAYS)
+    needs_rate = [bucket for bucket in present if any(holds(bucket, name) for name in CE_PATTERNS)  # a bucket a check rejects before any cost is never priced
+                  and not any(status == "fail" for _, status, _, _ in assess_row(bucket, True, reads.get(bucket, {}), reduced.get(bucket), None, boundary)[0])]
     if billing and any(holds(bucket, name) for bucket in present for name in CE_PATTERNS):
         rates, ce_failure = collect_cost_explorer(evidence, account, region, as_of, request.get("billing_profile") or profile)
         needed = {name for bucket in present for name in CE_PATTERNS if holds(bucket, name) and (rates or {}).get("classes", {}).get(name, {}).get("rate") is None}
@@ -1079,10 +1122,13 @@ def run(args):
                                  "message": "Cost Explorer returned no usable usage for %s: %s." % (", ".join(sorted(needed)), "; ".join(rates["classes"][n]["reason"] for n in sorted(needed)))}
         if rates:
             evidence.files.setdefault("economics", {})["cost_explorer_effective_rate"] = rates
-        if economics_problem and request.get("allow_public_fallback"):
-            reason = "Billed costs were requested first. Cost Explorer could not produce every rate because %s As the request allowed, every amount is an AWS public price, not a billed cost." % (
+        allowed, note = list_price_fallback(economics_problem) if economics_problem and needs_rate and request.get("allow_public_fallback") else (False, None)
+        qualifications.extend(filter(None, [note, economics_problem and request.get("fallback_unavailable")]))
+        if allowed:
+            reason = "Billed costs were requested first. Cost Explorer could not produce every rate because %s Every amount is an AWS public price, not a billed cost." % (
                 economics_problem["message"] + (" %s: %s" % (economics_problem["error"]["code"], economics_problem["error"]["message"]) if economics_problem.get("error") else ""))
-            qualifications.append(reason)
+            qualifications.insert(0, reason)
+            assessment.setdefault("details", {}).setdefault("price_notes", []).insert(0, "billed costs were not available (see the first note)")
             issues.append(dict({"kind": "qualification", "stage": "costing", "message": reason}, **({"evidence_refs": [economics_problem["ref"]]} if economics_problem.get("ref") else {}),
                                **({"request": economics_problem["request"]} if economics_problem.get("request") else {})))
             pricing_mode, billing, economics_problem = "public_prices", False, None
@@ -1214,7 +1260,7 @@ def run(args):
     elif recommended:
         totals["reason_not_totaled"] = totals.get("reason_not_totaled") or "No row can be totaled."
     assessment.update(findings=findings, totals=totals, coverage={"inventory_complete": inventory_complete, "discovered_count": len(buckets), "assessed_count": len(buckets) - len(unassessed), "unassessed_ids": unassessed})
-    assessment["run"]["status"] = "complete" if not unassessed and inventory_complete else "partial"
+    assessment["run"]["status"] = "complete" if not unassessed and inventory_complete and not unchecked else "partial"  # a returned bucket without a Name was not checked
     source = {"public_prices": "AWS public prices for Standard and Standard-IA payload storage only, quoted for each bucket alone at its current size. Current cost is that modeled storage cost, not the bucket's bill. Discounts, requests, retrievals, early deletes, minimum-size and minimum-duration charges and other storage classes are excluded; no existing-monitoring credit and no retrieval or early-delete saving is assumed.",
               "billing": ("Current cost is an account-and-region effective rate for Standard and for Standard-IA storage (net billed cost divided by billed GB-months over %s to %s, end exclusive), applied to each bucket's 7-day mean CloudWatch size and projected for 12 months at that rate; today's size can differ. It is not that bucket's bill and not CUR-equivalent. The rate averages the pricing bands and discounts across all of the account's storage of that class in the region; a bucket's own band, lifetime, size changes and adjustments are not reconstructed. Payload storage only: requests, retrievals, early deletes, Standard-IA minimum-size and minimum-duration charges and every other storage class are excluded; no retrieval or early-delete saving and no existing-monitoring credit is assumed, so buckets that already hold Intelligent-Tiering objects can have their fees overstated. Visible net amounts do not prove that every payer discount is visible, and the billing view may be pro forma." % (
                   rates["window"]["Start"], rates["window"]["End"])) if rates and rates.get("classes") else None,

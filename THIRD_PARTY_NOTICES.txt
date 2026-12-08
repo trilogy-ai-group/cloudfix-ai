@@ -1,4 +1,4 @@
 THIRD-PARTY NOTICES
 
-This repository bundles no third-party code. The skill scripts (skills/*/scripts/assess.py)
+This repository bundles no third-party code. The skill scripts (skills/*/scripts/*.py)
 use the Python standard library only and call the AWS CLI that is already installed.

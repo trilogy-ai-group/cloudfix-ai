@@ -1,6 +1,6 @@
 # Assess S3 Intelligent-Tiering: the guided path
 
-This is the procedure `SKILL.md` sends an agent to when it may not run code or lacks `python3` or the AWS CLI; `scripts/assess.py` implements the same rules.
+This is the procedure `SKILL.md` sends an agent to when it may not run code or lacks `python3` or the AWS CLI.
 
 Keep credentials and complete evidence with the customer. Assessment does not authorize AWS changes.
 
@@ -14,7 +14,7 @@ This guided path is instruction-only.
 
 Every run produces three things and nothing else is required: saved raw evidence files, `assessment.json`, and the customer report. No lifecycle rule is created, no tag is written and no bucket is changed.
 
-Follow the six stages in order. This file gives the sequence; the exact rule text lives in the packaged references and is not repeated here. Read each reference at the step that names it, and not before:
+Follow the six stages in order. This file gives the sequence; the references hold the exact rule text. Read each reference at the step that names it, and not before:
 
 - `references/economics-inputs.md`: stage 1, for `supplied`, `billing` and `public_prices`. The economic row and what may never stand in for it.
 - `references/billing-cost-explorer.md`: stage 2, `billing`, the default billed-cost path. Cost Explorer effective rates and the row built from them.
@@ -37,7 +37,7 @@ Follow the six stages in order. This file gives the sequence; the exact rule tex
 
 - Assessment requires `s3:ListAllMyBuckets`, `s3:GetLifecycleConfiguration`, `s3:GetBucketTagging`, `s3:GetIntelligentTieringConfiguration`, and `cloudwatch:GetMetricData`. Cost Explorer `billing` also needs `ce:GetDimensionValues` and `ce:GetCostAndUsage` on an existing identity; a separate existing billing profile is allowed. `ListBucketIntelligentTieringConfigurations` is an API operation, not an IAM action.
 - No S3 Inventory, object listing/content reads, request-metric enablement or persistent collector is required.
-- CloudWatch reads and an existing CUR query may incur AWS charges; disclose the applicable reads before live collection. Do not claim the AWS API calls are free. Cost Explorer charges per request: disclose about 0.02 USD for its two unpaginated requests, more for pages and retries; a billed-cost request covers them.
+- CloudWatch reads and an existing CUR query may incur AWS charges; disclose the applicable reads before live collection. Do not claim the AWS API calls are free. Cost Explorer charges per request: disclose about 0.02 USD for its two unpaginated requests, more for pages and retries; the `billing` default covers them. Then start at once: no question, no wait for a yes. Ask only when you cannot tell which AWS account or profile to use.
 - A request to assess authorizes ordinary scoped reads; paid Athena scanning requires the user's applicable authorization and an existing query path.
 - Preserve an access failure instead of trying another identity or price basis silently; report a missing permission as an `issues` row naming the exact read it blocks, without broadening access.
 
@@ -53,7 +53,7 @@ Read `references/assessment-guide.md` now for the evidence file names and result
 - `public-price-model` (`public_prices`): explicitly chosen current regional public pricing for Standard + Standard-IA payload storage, using `references/public-price-model.md` and the unchanged fee function. No CUR is required. This is a scoped model, not native CUR economics or a full-bucket bill.
 - `qualitative` (`technical_only`): when native economics are unavailable, collect configuration/metrics and report the checks that can be supported. Leave economic gates **unassessed** (`not_evaluated`); a bucket that no earlier check rejected is then `needs_evidence`, never `recommended`. This is a useful partial assessment, not native approval. It can still establish an earlier rejection such as an already-configured bucket.
 
-Never answer a billed-cost request with public prices. Only a yes to the defaults confirmation's list-price question, or words such as "billed costs if possible, otherwise public prices", permits one fallback: try Cost Explorer; if it lacks a needed rate, say exactly why, then run `references/public-price-model.md` for the whole run, saved and labelled as `public_prices`. Without it a failed billing read stays a `billing` error.
+Never answer a billed-cost request with public prices silently. Do not ask about prices: every `cost-explorer` run is "billed costs if possible, otherwise public prices", with one fallback: try Cost Explorer; if it lacks a needed rate, say exactly why, then run `references/public-price-model.md` for the whole run, saved and labelled as `public_prices`. Label every amount "your billed rate" or "AWS list price".
 
 For `supplied`, `billing` or `public_prices`, read `references/economics-inputs.md` now.
 

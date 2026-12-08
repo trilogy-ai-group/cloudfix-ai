@@ -2,7 +2,7 @@
 name: co-s3-intelligent-tiering
 description: Assess whether S3 buckets should move Standard and Standard-IA storage to Intelligent-Tiering with a lifecycle rule, and what that saves, with the customer's own AWS reads and the rules of CloudFix's StandardToSIT finder. Use when asked whether buckets should transition to Intelligent-Tiering or what it would save, without a CloudFix account, token or API. Does not change buckets.
 metadata:
-  version: "0.6.0"
+  version: "0.7.1"
 ---
 
 # Assess S3 Intelligent-Tiering
@@ -11,17 +11,17 @@ Run the bundled script. It collects the evidence, applies the finder's twelve ch
 
 ## 1. Scope and access
 
-State the defaults (account, region, pricing mode) and confirm them before running. Defaults: caller's account, profile's region (one per run), every bucket, `billing` prices (or `public_prices`, `supplied`, `technical_only`). The finder's settings are fixed: 50 USD minimum yearly saving, 31-day expiration and archive boundary, 128 KiB minimum object size, dates in UTC. Ask if list prices may stand in when billing fails or gives no usable rate; if yes, add `--allow-public-fallback`.
+In one message, state the defaults, the reads and their cost, then start at once: no question, no wait for a yes. Ask only when you cannot tell which AWS account or profile to use. Defaults: caller's account, profile's region (one per run), every bucket, `billing` prices (or `public_prices`, `supplied`, `technical_only`). The finder's settings are fixed: 50 USD minimum yearly saving, 31-day expiration and archive boundary, 128 KiB minimum object size, dates in UTC. Never ask about prices: always add `--allow-public-fallback` (billed rate first, AWS list price where billing is denied or gives no usable rate).
 
-State the reads before running: `sts:GetCallerIdentity`, `s3:ListAllMyBuckets`, `s3:GetBucketTagging`, `s3:GetLifecycleConfiguration`, `s3:GetIntelligentTieringConfiguration`, `cloudwatch:GetMetricData`; in `billing` mode also `ce:GetDimensionValues` and `ce:GetCostAndUsage`, about $0.02 per region; in `public_prices` mode one HTTPS read of the public AWS price list (needs `curl`). The script refuses any AWS call outside these reads, makes no write call. Do not create permissions, enable billing settings or a CUR.
+Reads: `sts:GetCallerIdentity`, `s3:ListAllMyBuckets`, `s3:GetBucketTagging`, `s3:GetLifecycleConfiguration`, `s3:GetIntelligentTieringConfiguration`, `cloudwatch:GetMetricData`; in `billing` mode also `ce:GetDimensionValues` and `ce:GetCostAndUsage`, about $0.02 per region; `public_prices` mode or the fallback: one HTTPS read of the public AWS price list (both need `curl`). The script refuses any AWS call outside these reads, makes no write call. Do not create permissions, enable billing settings or a CUR.
 
-Requirements: Python 3.9+ and AWS CLI v2 with the customer's existing profile or credential chain. **If the user does not allow running code, or `python3` or `aws` is not available, follow `references/guided.md` instead**: the same assessment with read tools; it also covers a supplied CUR export, which the script does not.
+Requirements: Python 3.9+ and AWS CLI v2 with the customer's profile or credentials. **If the user does not allow running code, or `python3` or `aws` is not available, follow `references/guided.md` instead**; it also covers a supplied CUR export, which the script does not.
 
 ## 2. Run
 
 ```sh
 python3 <skill-dir>/scripts/assess.py --account <12-digit account> --region <region> \
-  --pricing-mode billing --out <new directory>
+  --pricing-mode billing --out <new directory> --allow-public-fallback
 ```
 
 Options: `--profile <aws profile>`, `--billing-profile <profile>` for payer access to Cost Explorer, `--bucket <name>` (repeatable), `--pricing-mode public_prices`, `--pricing-mode supplied --costs <file.json>` (native economic rows as `references/economics-inputs.md` describes), `--pricing-mode technical_only` (no economics), `--workers <n>` parallel reads. `--help` lists all.
@@ -30,11 +30,11 @@ Do not rewrite the collection, checks or arithmetic yourself. To rerun on saved 
 
 ## 3. Read the result
 
-The output directory holds `assessment.json` (`references/assessment-v1.schema.json`; field meanings in `references/assessment-guide.md`), `report.md` and `evidence/`. The script prints `report.md`: the estimated and first-year savings, the recommended buckets with the lifecycle rule to add, every other bucket with its reason or next read, the qualifications.
+The output directory holds `assessment.json` (`references/assessment-v1.schema.json`; field meanings in `references/assessment-guide.md`), `report.md` and `evidence/`. The script prints `report.md`.
 
 Exit codes: **0** complete, including rejected buckets and "No buckets found"; **2** partial, some buckets need evidence or a read failed for them (`issues` names the exact next read); **1** failed, identity or the listing was denied or failed, or an input was invalid. Never turn a denied read into an empty listing and never present a rejected bucket as saving $0.
 
-Give the user the report as printed. Numbers come from `assessment.json` only; do not recompute or round them. Every saving is a model estimate: the future tier mix is assumed, not measured, and savings are after the monitoring or small-object bound. Billed costs are an account-and-region effective rate applied to each bucket's 7-day mean size, not the bucket's bill; without `--allow-public-fallback`, a Cost Explorer failure leaves the affected buckets unpriced: say why and never rerun on list prices yourself.
+Give the user the report as printed. Numbers come from `assessment.json` only; do not recompute or round them. Every saving is a model estimate: the future tier mix is assumed, not measured, and savings are after the monitoring or small-object bound. Label each amount "your billed rate" or "AWS list price", as the report's price line and `totals.basis` state. Billed costs are an account-and-region effective rate applied to each bucket's 7-day mean size, not the bucket's bill; after the fallback the whole run is at AWS list prices: say why and never rerun on list prices yourself.
 
 ## 4. Hand off
 

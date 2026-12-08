@@ -208,6 +208,18 @@ def self_check(out_dir):
                 problems.append("evidence reference does not resolve: " + reference)
     return problems
 
+LIST_PRICE_CODES = frozenset(("AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "UnauthorizedException", "DataUnavailableException"))
+
+def list_price_fallback(failure):
+    """(allowed, note) under --allow-public-fallback: AWS list prices stand in for a denied read or a billing answer without a usable rate, never for
+    an error a rerun may fix (a throttle, a timeout, an expired session, unusable output) or for a read a replay folder does not hold."""
+    code = (failure.get("error") or {}).get("code")
+    if code:
+        return code in LIST_PRICE_CODES, None if code in LIST_PRICE_CODES else "Billing returned %s, an error that a rerun may fix, so AWS list prices do not stand in: rerun the check." % code
+    if failure.get("unread") or "missing" in failure:
+        return False, None
+    return (True, None) if failure.get("kind") == "missing_evidence" else (False, "Billing returned data the method cannot use, so AWS list prices do not stand in: check the saved response and rerun.")
+
 def display_id(row):
     """The Resource cell of the report tables."""
     return row["id"]
@@ -240,9 +252,10 @@ def report_table(assessment):
     if recommended:
         if totals.get("basis"):
             period = next((row["costs"]["source_period"] for row in recommended if row["costs"].get("source_period")), {"start": "?", "end": "?"})
-            caption = {"public_price": "AWS public prices", "caller_supplied": "Supplied prices", "resource_billed": "Billed costs",
-                       "account_effective_rate": "Account and region effective billing rate for %s to %s (end exclusive)" % (period["start"][:10], period["end"][:10])}
-            lines += ["", caption[totals["basis"]] + "; estimate for the proposed configuration. Currency: %s." % totals["currency"]]
+            caption = {"public_price": "Priced at AWS list price (AWS public prices)", "caller_supplied": "Supplied prices", "resource_billed": "Priced at your billed rate (billed costs)",
+                       "account_effective_rate": "Priced at your billed rate (account and region effective billing rate for %s to %s, end exclusive)" % (period["start"][:10], period["end"][:10])}
+            notes = "".join("; " + note for note in assessment.get("details", {}).get("price_notes") or [])  # what the label alone does not say: a fallback, a default rate
+            lines += ["", caption[totals["basis"]] + notes + "; estimate for the proposed configuration. Currency: %s." % totals["currency"]]
         lines += ["", "| Resource | Region | Proposed change | Current per year | After per year | Savings per year |", "| --- | --- | --- | ---: | ---: | ---: |"]
         lines += ["| %s | %s | %s | %s | %s | %s |" % (display_id(row), row["resource"]["region"], describe_change(row), amount(row["costs"].get("current_annual")),
                   amount(row["costs"].get("target_annual")), amount(row["costs"].get("annual_savings"))) for row in included[:25]]
@@ -271,7 +284,7 @@ def report_table(assessment):
     lines += report_notes(assessment) + [""] + ["- " + text for text in assessment.get("qualifications", [])]
     lines += ["- Run-level %s: %s" % (issue["kind"].replace("_", " "), issue["message"]) for issue in assessment["issues"]
               if issue.get("resource_id") is None and issue["kind"] != "qualification"]
-    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?"]
+    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account? (It requires a small install: an AWS CloudFormation stack with read-only roles, about 5 minutes.)"]
     return "\n".join(lines) + "\n"
 
 def row_reason(row, assessment):
@@ -407,7 +420,7 @@ PRICE_QUERIES = {  # name: (TERM_MATCH fields, unit, add regionCode); every quer
 
 def add_skill_arguments(parser):
     parser.add_argument("--billing-profile", help="AWS CLI profile for Cost Explorer (default: --profile)")
-    parser.add_argument("--allow-public-fallback", action="store_true", help="the customer asked for billed costs if possible, otherwise public prices")
+    parser.add_argument("--allow-public-fallback", action="store_true", help="billed costs if possible, otherwise public prices")
     parser.add_argument("--volume-id", action="append", help="assess this volume (repeatable); default: every gp2 volume in the region")
     parser.add_argument("--volume-age-threshold", type=int, help="days; default 7")
     parser.add_argument("--minimal-savings", type=float, help="annual currency units; default 0")
@@ -417,7 +430,9 @@ def describe_change(row):
     return "gp3, %s GiB, %s IOPS, %s MiB/s" % (p["size_gib"], "{:,}".format(p["iops"]), p["throughput_mibps"])
 
 def report_headline(assessment, recommended):
-    return "**Savings not established.**" if not recommended else "**%d opportunities found; savings not totaled.**" % len(recommended)
+    if not recommended:  # a complete run decided every resource: it checked them and recommends none
+        return "**Checked, nothing to recommend.**" if assessment["run"]["status"] == "complete" else "**Savings not established.**"
+    return "**%d opportunities found; savings not totaled.**" % len(recommended)
 
 def report_context(assessment):
     scope, coverage, run = assessment["scope"], assessment["coverage"], assessment["run"]
@@ -644,7 +659,7 @@ def collect_billing(evidence, account, region, profile):
         ("LINKED_ACCOUNT", account), ("REGION", region), ("SERVICE", "EC2 - Other"), ("RECORD_TYPE", "Usage"))]
     identity, position = evidence.read("billing", "sts", "GetCallerIdentity", {}, "us-east-1", profile)
     if identity is None:
-        return None, {"kind": "missing_evidence", "message": "The billing identity read was not supplied.", "request": position}
+        return None, {"kind": "missing_evidence", "unread": True, "message": "The billing identity read was not supplied.", "request": position}
     if "error" in identity:
         return None, {"kind": "read_error", "message": "Billing identity could not be verified.", "error": identity["error"], "ref": evidence.ref("billing", position),
                       "request": {"kind": "aws_read", "name": "GetCallerIdentity", "service": "sts", "region": "us-east-1", "parameters": {}}}
@@ -834,6 +849,8 @@ def run(args):
         assessment["evidence_refs"].append("evidence/pricing.json")
         qualifications += ["Price fallback: %s was not returned by AWS Pricing; the finder's default %s USD was used." % (name, record["fallback"])
                            for name, record in price_provenance.items() if record["fallback"] is not None]
+        if any(record["fallback"] is not None for record in price_provenance.values()):  # a default is not a list price read for this region
+            assessment["details"].setdefault("price_notes", []).append("the finder's default price where AWS Pricing returned none")
     # inventory
     omitted = 0
     if selection is None:
@@ -852,14 +869,19 @@ def run(args):
     ids = list(dict.fromkeys(selection if selection is not None else ids))
     assessment["evidence_refs"] += ["evidence/describe-volumes.json"] if "describe-volumes" in evidence.files else []
     if not ids:
-        assessment["coverage"] = {"inventory_complete": True, "discovered_count": 0, "assessed_count": 0, "unassessed_ids": []}
-        if not omitted:
+        assessment["coverage"] = {"inventory_complete": not omitted, "discovered_count": 0, "assessed_count": 0, "unassessed_ids": []}
+        if omitted:  # entries came back but none could be read: never "no volumes found"
+            assessment["run"]["status"] = "partial"
+            issues.append({"kind": "read_error", "stage": "collection", "message": "No volume was assessed: all %d returned gp2 inventory entries had no VolumeId." % omitted,
+                           "request": {"kind": "aws_read", "name": "DescribeVolumes", "service": "ec2", "region": region, "parameters": {"Filters": [{"Name": "volume-type", "Values": ["gp2"]}]}}})
+        else:
             qualifications.append("A completed gp2 volume inventory in %s returned no volumes." % region)
         return finish(out_dir, evidence, assessment)
     records, failure = describe(evidence, "describe-volumes", "DescribeVolumes", "volume-id", ids, region, profile)
     if failure and "error" in failure:
         return failed("collection", "The volume read was denied or failed.", failure)
     volumes, dropped = parse(records, "Volumes", ("VolumeId", "VolumeType", "State"))
+    unparsed = {obj.get("VolumeId") for obj in dropped if isinstance(obj, dict) and obj.get("VolumeId") not in (None, *volumes)}  # returned, but not assessable
     inventory_complete = failure is None
     check_times([volume for volume, _, _ in volumes.values()], "CreateTime")
     check_times([a for volume, _, _ in volumes.values() for a in volume.get("Attachments") or [] if isinstance(a, dict)], "AttachTime")
@@ -907,10 +929,14 @@ def run(args):
                 "The gp3 target cost applies the public gp3-to-gp2 price ratio to the billed current cost; negotiated gp3 rates are not known.",
                 "Cost Explorer: %d of %d days returned, %d marked Estimated, %d days priced on UnblendedCost because NetUnblendedCost was absent; visible net amounts do not prove complete payer-discount visibility." % (
                     billing["daysReturned"], billing["daysReturned"] + billing["daysMissing"], billing["estimatedDays"], billing["netCostFallbackDays"])]
-        elif billing_failure and request.get("allow_public_fallback"):
+        needs_rate = billing_failure and [vid for vid in ids if evaluate_checks(vid, volumes, instances, instances_missing, as_of, configuration)[1] == "approved"]  # a rejected volume is never priced
+        if billing_failure and needs_rate and request.get("allow_public_fallback") and not list_price_fallback(billing_failure)[0]:
+            qualifications.extend(filter(None, [list_price_fallback(billing_failure)[1]]))
+        elif billing_failure and needs_rate and request.get("allow_public_fallback"):
             pricing_mode = assessment["scope"]["pricing_mode"] = "public_prices"
+            assessment["details"].setdefault("price_notes", []).insert(0, "billed costs were not available (see the first note)")
             detail = billing_failure["message"] + (" %s: %s" % (billing_failure["error"]["code"], billing_failure["error"]["message"]) if billing_failure.get("error") else "")
-            qualifications.insert(0, "Billed costs were tried first and were not available: %s The whole run is priced at public prices, as the request allowed." % detail)
+            qualifications.insert(0, "Billed costs were tried first and were not available: %s The whole run is priced at public prices." % detail)
             issues.append({"kind": "qualification", "stage": "costing", "message": "Cost Explorer produced no rate: " + detail,
                            "evidence_refs": [billing_failure["ref"]] if billing_failure.get("ref") else ["evidence/billing.json"] if "billing" in evidence.files else []})
             billing_failure = None
@@ -926,6 +952,8 @@ def run(args):
         checks, state = evaluate_checks(volume_id, volumes, instances, instances_missing, as_of, configuration)
         if volume_id not in volumes and not inventory_complete:  # the missing page may hold it: absence is not decided
             checks, state = [("ResourceExists", None, None, "The volume read is incomplete; this volume may be on the missing page.")], "needs_instance"
+        if volume_id in unparsed:  # the finder's ResourceExists fails for it too (native oracle case-22); the reason says what was returned
+            checks = [(name, value, detail, "The volume read returned this volume without VolumeType or State; the finder treats it as not found.") for name, value, detail, _ in checks]
         size, public_annual = sizes.get(volume_id), public_baseline.get(volume_id)
         size = size if volume_id in public_baseline else None  # only a Size with a public baseline is usable
         supplied_row, cost_issue, months = supplied_rows.get(volume_id), None, None
@@ -1047,7 +1075,7 @@ def run(args):
         totals.update({field: sum(f["costs"][field] for f in recommended) for field in ("current_annual", "target_annual", "annual_savings")})
     assessment.update(findings=findings, totals=totals, coverage={"inventory_complete": inventory_complete, "discovered_count": len(ids),
                                                                  "assessed_count": len(findings) - len(unassessed), "unassessed_ids": unassessed})
-    assessment["run"]["status"] = "complete" if not unassessed and inventory_complete else "partial"
+    assessment["run"]["status"] = "complete" if not unassessed and inventory_complete and not omitted else "partial"  # an entry without a VolumeId has no row: not checked
     qualifications += [
         "CloudFix recommendation history was not queried; the finder's RecommendationFinalized row rests on an empty local-adapter assumption.",
         "Unchecked pipeline context: finalized recommendation history, tenant settings/discovery threshold, CUR discovery parity, pipeline persistence/monitoring and change-request revalidation.",

@@ -52,7 +52,7 @@ An `account_effective_rate` row always has `costs.source_period` and the top-lev
 | `run.observed_at` | `asOf`, in UTC. |
 | `run.status` | `complete`: every requested volume has a final decision, including rejections and a completed empty inventory. `partial`: at least one requested volume is unresolved. `failed`: an error prevented the assessment, for example identity or the whole inventory failed. |
 | `run_metadata` | Top-level copy of the object created in stage 1, with the configured `volumeAgeThreshold` and `minimalSavings`. |
-| `scope` | `account_id` is the account from `GetCallerIdentity`, null only when identity could not be established. `resource_ids` is the explicit selection, or null when every `available` volume in the regions was discovered. `pricing_mode` is what the customer asked for; after the conditional fallback described under Decisions it is `public_prices`. |
+| `scope` | `account_id` is the account from `GetCallerIdentity`, null only when identity could not be established. `resource_ids` is the explicit selection, or null when every `available` volume in the regions was discovered. `pricing_mode` is the default or what the customer asked for; after the conditional fallback described under Decisions it is `public_prices`. |
 | `coverage` | Counts distinct volumes, not rows. `discovered_count` is the selection size or the inventory size. `assessed_count` counts volumes decided `recommended` or `not_recommended`; `unassessed_ids` lists the rest. `inventory_complete` is true only when every `DescribeVolumes` page was read. A selected ID that no volume read in a requested region returns is still one discovered, assessed volume: rule 2 rejects it. Unknown counts are null. |
 | `findings[].id` | The volume ID. One volume has one finding. |
 | `decision` | `recommended`, `not_recommended`, `needs_evidence` or `error`; see the next section. |
@@ -89,7 +89,7 @@ The rule text uses this skill's older labels. `eligible` is `recommended`, `reje
 
 In `supplied` and `billing` mode a failed archive price lookup is not an error: the finder's fallback rate applies and the row says so. A failed snapshot read never changes a decision; record it as an issue of kind `read_error` and set `details.snapshots` to null. Missing cost prevents a complete financial assessment in the requested basis; a supported public estimate is separately scoped and labelled, never native financial approval.
 
-The only fallback from billed costs to public prices is the conditional request of `billing-cost-explorer.md`.
+The only fallback from billed costs to public prices is the conditional request of `billing-cost-explorer.md`. It is the default of a Cost Explorer run: do not ask. Label every amount you report “your billed rate” (`account_effective_rate`, `resource_billed`) or “AWS list price” (`public_price`); supplied costs stay “supplied prices”.
 
 ## Filled example
 
@@ -100,7 +100,7 @@ One complete run in `public_prices` mode, as `scripts/assess.py` writes it: two 
   "schema_version": "1.0",
   "skill": {
     "id": "co-ebs-unattached",
-    "revision": "0.5.0",
+    "revision": "0.5.1",
     "source_ref": null
   },
   "run": {
@@ -646,7 +646,7 @@ The report is `report.md`, printed by the script and written beside `assessment.
 >
 > Account 000000000000 · us-east-1 · all available volumes · 3 discovered, 3 assessed, 0 unassessed · complete · observed 2026-11-01T00:00:00Z · self-check.
 >
-> AWS public prices; estimate for the proposed configuration. Currency: USD.
+> Priced at AWS list price (AWS public prices); estimate for the proposed configuration. Currency: USD.
 >
 > | Resource | Region | Proposed change | Current per year | After per year | Savings per year |
 > | --- | --- | --- | ---: | ---: | ---: |
@@ -670,14 +670,14 @@ The report is `report.md`, printed by the script and written beside `assessment.
 >
 > Nothing was executed; these are estimates, not realized savings. Results: `assessment.json`; evidence: `evidence/`.
 >
-> Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?
+> Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account? (It requires a small install: an AWS CloudFormation stack with read-only roles, about 5 minutes.)
 
 A report made with `--replay` starts with one more line, saying that it was replayed from saved evidence and when that evidence was observed.
 
-The headline comes first: the sum of the recommended rows, or a subtotal for the assessed scope on a partial run; without a total, how many opportunities were found, or “Savings not established.” A completed empty inventory says “nothing to optimize”; a failed inventory does not.
+The headline comes first: the sum of the recommended rows, or a subtotal for the assessed scope on a partial run; without a total, how many opportunities were found. With no recommended volume, a complete run says “Checked, nothing to recommend.” and any other run says “Savings not established.” A record that AWS returned but that cannot be read (a missing ID, type or state, or an entry that is not an object), with no readable copy, was not checked: the run is partial. A completed empty inventory says “nothing to optimize”; a failed inventory does not.
 
-The context line gives the account, region, requested scope (a selection is never called an account-wide assessment), volumes discovered, assessed and unassessed, run status, observation time and verification method; unknown counts stay unknown. The price caption names the basis: “AWS public prices” for `public_price`, “Billed costs” for `resource_billed`, “Account and region effective billing rate” with its period for `account_effective_rate`, “Supplied prices” for `caller_supplied`.
+The context line gives the account, region, requested scope (a selection is never called an account-wide assessment), volumes discovered, assessed and unassessed, run status, observation time and verification method; unknown counts stay unknown. The price caption names the basis: “AWS public prices” for `public_price`, “Billed costs” for `resource_billed`, “Account and region effective billing rate” with its period for `account_effective_rate`, “Supplied prices” for `caller_supplied`. The caption starts with the label of the amounts and names the basis in parentheses after it: “Priced at AWS list price” for `public_price`, “Priced at your billed rate” for the two billed bases. After the fallback the caption adds “billed costs were not available (see the first note)” after the parenthesis. A billed or supplied caption adds “the after cost prices archived snapshots at AWS's public archive rate”, or “the after cost uses the finder's 0.0125 USD/GB-month archive rate” when that rate applies.
 
 The first table holds one row per recommended finding, largest savings first, then the total; amounts are rounded only for display. Above 25 rows the 25 largest are shown with a count of the rest. The second table holds every other finding with “Not recommended”, “More evidence needed” or “Assessment error” and the reason or the exact next read.
 
-Then the qualifications, including the configured detachment threshold and any experimental overrides, run-level failures, and one line per recommended volume: type, state, creation age, the attachment date from metrics or the finder's no-data inference (detached before the lookback, not proof of inactivity), and the snapshot context (“unknown” after a failed read, never “none exist”). Keep this faithful to the facts; do not reproduce an unsafe native prose assertion as verified truth. Report current cost/estimated savings/new cost only when justified. The report closes with the statement that nothing was executed, the links to `assessment.json` and the evidence folder, and “Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?”
+Then the qualifications, including the configured detachment threshold and any experimental overrides, run-level failures, and one line per recommended volume: type, state, creation age, the attachment date from metrics or the finder's no-data inference (detached before the lookback, not proof of inactivity), and the snapshot context (“unknown” after a failed read, never “none exist”). Keep this faithful to the facts; do not reproduce an unsafe native prose assertion as verified truth. Report current cost/estimated savings/new cost only when justified. The report closes with the statement that nothing was executed, the links to `assessment.json` and the evidence folder, and “Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account? (It requires a small install: an AWS CloudFormation stack with read-only roles, about 5 minutes.)”
