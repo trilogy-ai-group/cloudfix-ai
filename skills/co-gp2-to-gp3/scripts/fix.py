@@ -15,6 +15,7 @@ import datetime
 import errno
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -948,8 +949,8 @@ STEPS = (
      "permission": "none (`sts:GetCallerIdentity` needs no permission)"},
     {"id": "volume", "title": "Check the volume", "when": "plan, apply before each write, status, and cleanup before the delete", "service": "ec2", "operation": "DescribeVolumes",
      "params": {"VolumeIds": ["<volume-id>"]},
-     "check": "the volume exists in `<region>`; `VolumeType` is `gp2`; `State` is `in-use` or `available`; `Size` is the finding's size; no "
-              "`cloudfix:dontFixIt` tag, whatever its value; no sign of infrastructure code (see *Refusals*). Before the first write, nothing "
+     "check": "the volume exists in `<region>`; `VolumeType` is `gp2`; `State` is `in-use` or `available`; `Size` is the finding's size; the target's IOPS "
+              "and throughput are not below the volume's (see *Refusals*); no `cloudfix:dontFixIt` tag, whatever its value; no sign of infrastructure code (see *Refusals*). Before the first write, nothing "
               "differs from what the plan recorded. A volume already gp3 at `<iops>` IOPS and `<throughput>` MiB/s is done: change nothing.",
      "permission": "`ec2:DescribeVolumes`", "recovery": "`InvalidVolume.NotFound`: the volume is gone; nothing to change."},
     {"id": "modifications", "title": "Check that no modification is under way", "when": "plan, apply before each write, and status", "service": "ec2",
@@ -1106,8 +1107,9 @@ def read_modifications(ctx, rid, step_id="modifications"):
     return [m for m in record["output"].get("VolumesModifications") or [] if isinstance(m, dict) and m.get("StartTime")], None
 
 
-def live_refusal(ctx, live, size):
+def live_refusal(ctx, live, target):
     """Why the live volume is not one this fixer may change, or None. The account was checked once, before."""
+    size = target["size_gib"]
     if live is None:
         return "the volume no longer exists"
     if not str(live.get("AvailabilityZone", "")).startswith(ctx.region):
@@ -1124,6 +1126,20 @@ def live_refusal(ctx, live, size):
         return "the volume is %s, not in-use or available" % live.get("State")
     if live.get("Size") != size:
         return "the volume is %s GiB; the finding was for %s GiB" % (live.get("Size"), size)
+    return performance_refusal(live, target)
+
+
+def performance_refusal(live, target):
+    """None when the target keeps the live gp2 volume's IOPS and its throughput by the finder's rule (gp2 IOPS / 4, at most 250 MiB/s):
+    the floor the assessment's targets meet. A finding made by hand or elsewhere may not, and the change could not be reversed for 6 hours."""
+    iops = live.get("Iops")
+    if not isinstance(iops, int) or isinstance(iops, bool):
+        return "AWS gave no IOPS for the volume, so the target cannot be checked against it"
+    throughput = max(125, math.ceil(min(250, iops / 4)))
+    if target["iops"] < iops:
+        return "the target's %d IOPS is below the volume's %d gp2 IOPS" % (target["iops"], iops)
+    if target["throughput_mibps"] < throughput:
+        return "the target's %d MiB/s is below the %d MiB/s of the volume's %d gp2 IOPS" % (target["throughput_mibps"], throughput, iops)
     return None
 
 
@@ -1152,7 +1168,7 @@ def plan_resource(ctx, finding, rid):
         entry["current"] = current_of(live)
         if at_target(live, target) and str(live.get("AvailabilityZone", "")).startswith(ctx.region):
             return dict(entry, done=True)
-    refusal = live_refusal(ctx, live, target["size_gib"])
+    refusal = live_refusal(ctx, live, target)
     if refusal:
         return dict(entry, refusal=refusal)
     modifications, error = read_modifications(ctx, rid)
@@ -1348,7 +1364,7 @@ def check_before_write(ctx, rid, entry, rec, modifications=None):
     if live is not None and at_target(live, entry["target"]):
         ctx.move(rid, "verified", "already gp3 at the target; this run changed nothing", already_at_target=rec["state"] == "planned", final=current_of(live))
         return None
-    refusal = live_refusal(ctx, live, entry["target"]["size_gib"])
+    refusal = live_refusal(ctx, live, entry["target"])
     if not refusal and rec["state"] == "planned":
         changed = differences(entry["current"], current_of(live))
         refusal = "; ".join(changed) if changed else None

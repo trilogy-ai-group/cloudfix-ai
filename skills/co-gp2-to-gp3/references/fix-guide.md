@@ -26,6 +26,7 @@ The fixer changes nothing, and the change proposal stays the route, when:
 - the credentials are for another account than the finding's, or the volume is not in the finding's region;
 - the assessment did not recommend the volume, or its target is outside AWS's gp3 limits (3,000 to 80,000 IOPS and at most 500 per GiB; 125 to 2,000 MiB/s and at most 0.25 MiB/s per IOPS);
 - the volume no longer exists, is no longer gp2, is not `in-use` or `available`, or its size differs from the finding's;
+- the target's IOPS is below the volume's gp2 IOPS, or its throughput is below the finder's gp2 throughput (the gp2 IOPS / 4, at most 250 MiB/s, at least 125 MiB/s). The assessment's targets always meet this; a finding made by hand or elsewhere may not;
 - its most recent modification is not `completed`;
 - it carries the `cloudfix:dontFixIt` tag, whatever its value;
 - it carries a sign of infrastructure code: the tag `aws:cloudformation:stack-name`; a tag key starting `pulumi:`; a `managedby`, `managed-by` or `managed_by` tag (any case) whose value names terraform, opentofu, pulumi, cloudformation, cdk, crossplane, kubernetes or ansible; a `terraform` tag; `kubernetes.io/created-for/pvc/name`; or `ebs.csi.aws.com/cluster`. Change such a volume in its code. Infrastructure code that leaves none of these signs is not detected: if code manages the volume, the next deployment may change it back.
@@ -79,7 +80,7 @@ Runs: plan, apply before each write, status, and cleanup before the delete.
 aws ec2 describe-volumes --volume-ids <volume-id> --region <region>
 ```
 
-- Check: the volume exists in `<region>`; `VolumeType` is `gp2`; `State` is `in-use` or `available`; `Size` is the finding's size; no `cloudfix:dontFixIt` tag, whatever its value; no sign of infrastructure code (see *Refusals*). Before the first write, nothing differs from what the plan recorded. A volume already gp3 at `<iops>` IOPS and `<throughput>` MiB/s is done: change nothing.
+- Check: the volume exists in `<region>`; `VolumeType` is `gp2`; `State` is `in-use` or `available`; `Size` is the finding's size; the target's IOPS and throughput are not below the volume's (see *Refusals*); no `cloudfix:dontFixIt` tag, whatever its value; no sign of infrastructure code (see *Refusals*). Before the first write, nothing differs from what the plan recorded. A volume already gp3 at `<iops>` IOPS and `<throughput>` MiB/s is done: change nothing.
 - Permission: `ec2:DescribeVolumes`
 - If it fails: `InvalidVolume.NotFound`: the volume is gone; nothing to change.
 

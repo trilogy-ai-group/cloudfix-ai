@@ -19,11 +19,13 @@ The served definition is the contract. This file only helps you read it and buil
 }
 ```
 
-Send it as compact JSON:
+Send it as compact JSON, with this command only. Its `jq` check stops the send when the request holds a `TagList`, `Tags` or `tags` key (empty or not), or an `aws.eks.tags` entry other than `{}`. If it stops, remove those keys and run it again; never send without the check.
 
 ```sh
+jq -e '[paths | select(.[-1] | IN("TagList", "Tags", "tags")) | select(. != ["aws", "eks", "tags"])] == [] and ([.aws.eks.tags // {} | .[]] | all(. == {}))' \
+  request-<finderId>-<n>.json >/dev/null && \
 curl -s -o response-<finderId>-<n>.json -w '%{http_code}\n' -X POST -H 'content-type: application/json' \
-  --data-binary @request-<finderId>-<n>.json <base>/api/v3/agent/finders/<finderId>/assessments
+  --data-binary @request-<finderId>-<n>.json <base>/api/v3/agent/finders/<finderId>/assessments || echo 'Not sent: the request holds tags, or curl failed.'
 ```
 
 ## Rules that cause most refusals
