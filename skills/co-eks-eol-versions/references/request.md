@@ -6,7 +6,7 @@ The served definition is the contract. This file only helps you read it and buil
 
 ```json
 {
-  "observedAt": "<now, UTC, ISO 8601>",
+  "observedAt": "<the time set before the first metric query, UTC, ISO 8601>",
   "accountId": "<12 digits>",
   "region": "<one Region>",
   "resources": [
@@ -28,7 +28,7 @@ curl -s -o response-<finderId>-<n>.json -w '%{http_code}\n' -X POST -H 'content-
 
 ## Rules that cause most refusals
 
-- **`observedAt`** is the time you finished collecting. It must be on the UTC date of the call, and it must not be later than 5 minutes after the call. An earlier time on the same UTC day is accepted. Do not collect before UTC midnight and send after it.
+- **`observedAt`**: set it once, before the first metric query, and end at it every query that runs up to the present. Such a series is refused with a 400 if it ends before `observedAt`; a series whose window ends earlier (for example at the observation day's midnight) keeps that end. It must be on the UTC date of the call, and it must not be later than 5 minutes after the call. An earlier time on the same UTC day is accepted. Do not collect before UTC midnight and send after it.
 - **`resourceId`** has a different form per finder: an ARN for the RDS idle and log-export finders and for EKS, the volume ID for gp3, the `DBClusterIdentifier` for Aurora Standard. Copy it from the describe record; do not build it.
 - **One record per resource, one Region per call.** A request with two records of one identifier is refused. Do not merge describe answers of two Regions.
 - **Cluster members.** For a submitted cluster, `aws.rds.DBInstances` must hold the record of every member that `DBClusterMembers` names. An instance in a cluster is assessed through its cluster, not on its own.
@@ -57,7 +57,7 @@ Each cost field's description names the service, the line items, the window and 
 | 200, `run.status` `complete` | Every resource has a final decision. | Report it. |
 | 200, a finding with `outcome` `invalid_input` | One resource's input is wrong; the issue names it. | Correct that resource and send it again. |
 | 200, a finding with `outcome` `cloudfix_fault` | The issue says whether a retry helps. | Retry once only if it says so. |
-| 400 | The body breaks the schema or a rule. `errors[]` gives a JSON pointer and what was expected. | Correct exactly those fields. Set a new `observedAt`. |
+| 400 | The body breaks the schema or a rule. `errors[]` gives a JSON pointer and what was expected. | Correct exactly those fields. Set a new `observedAt` and query again, up to it, each series that runs up to the present. If the new `observedAt` is on a later UTC day, collect every series and cost again. |
 | 404 `unknown_finder` | The `finderId` is not served. | Use an ID from the definition. |
 | 413 | Body over 6 MB. | Send fewer resources or datapoints. Do not resend. |
 | 503 whose issue says the answer is too large to return | The response would pass the size limit. | Send fewer resources per call. Do not retry unchanged. |

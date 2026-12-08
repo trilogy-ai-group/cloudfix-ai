@@ -27,10 +27,10 @@ Each package contains `SKILL.md` and `references/request.md`, and no script. You
 | [RDS idle clusters](skills/co-rds-idle-clusters/SKILL.md) | Find idle RDS DB instances and clusters that can be deleted | Costs come from your billing report; without a readable report the resource is not assessed. |
 | [RDS log exports](skills/co-rds-log-exports/SKILL.md) | Find RDS CloudWatch log exports that can be turned off | Costs come from your billing report; without a readable report the resource is not assessed. |
 | [gp3 to st1](skills/co-gp3-to-st1/SKILL.md) | Find gp3 volumes that fit a throughput-optimized or cold HDD type | One volume with 30 days of metrics fills one call; many volumes need many calls. |
-| [EKS end-of-life versions](skills/co-eks-eol-versions/SKILL.md) | Find EKS clusters that pay or will pay for extended support | The saving is a list-price premium, not a billed amount. Tag values are never sent. |
+| [EKS end-of-life versions](skills/co-eks-eol-versions/SKILL.md) | Find EKS clusters that pay or will pay for extended support | The saving is a list-price premium, not a billed amount. |
 | [Aurora I/O-Optimized to Standard](skills/co-aurora-standard/SKILL.md) | Find Aurora clusters that cost less on Standard storage | Costs come from your billing report; without a readable report the resource is not assessed. |
 
-**What leaves your machine:** the AWS records of the assessed resources (IDs, ARNs, settings, metric series, cost figures and the account ID). The agent states this and asks for a yes before the first call, unless your request already agrees. CloudFix keeps no request body; its access log keeps the metadata of each call, which the skill lists. The API is throttled and has limits per call; the definition states them.
+**What leaves your machine:** the AWS records of the assessed resources (IDs, ARNs, settings, metric series, cost figures and the account ID). Tag values are never sent. The agent states this and asks for a yes before the first call, unless your request already agrees. CloudFix keeps no request body; its access log keeps the metadata of each call, which the skill lists. The API is throttled and has limits per call; the definition states them.
 
 ### Try a skill
 
