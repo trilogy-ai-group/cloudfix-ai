@@ -2,7 +2,7 @@
 name: co-aurora-standard
 description: Find Aurora I/O-Optimized clusters that are cheaper on Aurora Standard, with CloudFix's own verdict and savings from its RdsRetypeAuroraStandard finder. Use when asked about Aurora storage configuration, I/O-Optimized cost or Aurora I/O charges. You collect the evidence with the customer's read access and send it to CloudFix's Agent API, which runs the finder. No CloudFix account or token.
 metadata:
-  version: "0.1.3"
+  version: "0.1.4"
 ---
 
 # Assess Aurora I/O-Optimized clusters for Standard

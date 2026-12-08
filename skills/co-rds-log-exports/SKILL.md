@@ -2,7 +2,7 @@
 name: co-rds-log-exports
 description: Find RDS DB instances and clusters whose log exports to CloudWatch Logs cost money, with CloudFix's own verdict and savings from its RdsDisableCloudWatchLogExport finder. Use when asked about RDS logging cost or CloudWatch Logs charges from databases. You collect the evidence with the customer's read access and send it to CloudFix's Agent API, which runs the finder. No CloudFix account or token.
 metadata:
-  version: "0.1.3"
+  version: "0.1.4"
 ---
 
 # Assess RDS log exports to CloudWatch
@@ -34,7 +34,7 @@ The field descriptions are the contract. If the download fails, stop and say so.
 
 ## 3. Collect, cost, call
 
-- **Resources:** DB instances and clusters with a non-empty `EnabledCloudwatchLogsExports`. `resourceId` is the `DBInstanceArn` or the `DBClusterArn`. Say how many resources export no logs; do not send them.
+- **Resources:** DB instances and clusters with a non-empty `EnabledCloudwatchLogsExports`. `resourceId` is the `DBInstanceArn` or the `DBClusterArn`. A cluster member that exports logs is a resource of its own, beside its cluster. Say how many resources export no logs; do not send them.
 - **Metrics:** none. Leave `metrics` out.
 - **Cost:** the AmazonCloudWatch `PutLogEvents` line items of the resource's log groups (`/aws/rds/instance/<identifier>/<log type>` or `/aws/rds/cluster/<identifier>/<log type>`) over the 30 UTC days that end 2 days before the observation day, × 365 / 30, rounded to cents. A cost that rounds to 0.00 is a real cost: send it.
 

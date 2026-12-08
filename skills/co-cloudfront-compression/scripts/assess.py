@@ -18,6 +18,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 # Skill constants the shared skeleton reads.
 MODE_FLAG, PRICING_MODES = "--economics-mode", ("public_prices", "technical_only", "supplied")
+DEFAULT_MODE = type("DefaultMode", (str,), {})("public_prices")  # its own object, so a live run can tell that no --economics-mode was given
 RESOURCE_NOUN, EMPTY_INVENTORY_NOUN = "distribution", "distributions"
 REPORT_FOOTER = "Nothing was executed, and no saving is established or realized. Full result: `assessment.json`; evidence: `evidence/`."
 ALLOWED_READS = frozenset({("sts", "GetCallerIdentity"), ("cloudfront", "ListDistributions"), ("cloudfront", "GetDistributionConfig"),
@@ -134,7 +135,7 @@ class Evidence:
         record = aws(service, operation, params, region, profile)
         self.files.setdefault(file, []).append(record)
         self.write(file)  # ponytail: rewrites the whole file per read; append-only JSON lines if a file ever grows large enough to matter
-        return record, len(self.files[file]) - 1
+        return record, next(index for index, saved in enumerate(self.files[file]) if saved is record)  # its own position: a concurrent read may have appended after it
 
     def pages(self, file, service, operation, params, region, profile=None, token="NextToken"):
         """Every page of one request: (records, failure) with failure {"error", "ref"}, {"missing": request} or None."""
@@ -409,11 +410,11 @@ PRICE_PARAMS = {"ServiceCode": "AmazonCloudFront", "Filters": [{"Type": "TERM_MA
 
 def add_skill_arguments(parser):
     # CloudFront is global: the endpoint region defaults. The mode defaults to the list-price estimate of the finder's model.
-    parser.set_defaults(region="us-east-1", economics_mode="public_prices")
+    parser.set_defaults(region="us-east-1", economics_mode=DEFAULT_MODE)
     parser.epilog = "A replay takes the assessment time from the saved run-metadata.json; --as-of with --replay is refused."
     parser.add_argument("--distribution-id", action="append", help="assess this distribution (repeatable); default: every distribution in the account")
     parser.add_argument("--resource-cost-threshold", type=float, help="tenant setting, only when the user supplies it; default 0")
-    parser.add_argument("--no-download-traffic", action="store_true", help="skip the CloudWatch BytesDownloaded read (technical_only; public_prices needs it)")
+    parser.add_argument("--no-download-traffic", action="store_true", help="skip the CloudWatch BytesDownloaded read; with no --economics-mode this selects technical_only (public_prices needs the read)")
 
 def describe_change(row):
     counts, behaviors = row["checks"][2]["value"], row["recommendation"]["parameters"]["behaviors"]
@@ -638,6 +639,8 @@ def run(args):
             raise InputError("--as-of is for a live run; a replay takes the assessment time from the saved run-metadata.json")
         evidence.directory = os.path.join(out_dir, "evidence")
     else:
+        if args.economics_mode is DEFAULT_MODE and args.no_download_traffic:  # the flag alone ran before public_prices became the default, and still does
+            args.economics_mode = "technical_only"
         evidence = Evidence(os.path.join(out_dir, "evidence"), False)
         configuration = dict(DEFAULT_CONFIGURATION, **({"resourceCostThreshold": args.resource_cost_threshold} if args.resource_cost_threshold is not None else {}))
         selection = list(dict.fromkeys(args.distribution_id)) if args.distribution_id else None
