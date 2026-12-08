@@ -452,13 +452,24 @@ def skill_revision():
     with open(os.path.join(SCRIPT_DIR, "..", "SKILL.md"), encoding="utf-8") as handle:
         return re.search(r'^  version: "([^"]+)"', handle.read(), re.M).group(1)
 
+BURST_REASON = " The gp3 target keeps the 250 MiB/s this volume can burst to on gp2, and gp3 bills throughput above 125 MiB/s."
+BURST_QUALIFICATION = ("%d volume%s larger than 170 GiB and smaller than 333 GiB: the gp3 target keeps 250 MiB/s, the most such a volume reaches on gp2 "
+                       "with burst credits. This check does not read the volume's burst history (CloudWatch BurstBalance), so it does not go below "
+                       "that. gp3 bills throughput above 125 MiB/s, so the saving is smaller, or there is none. CloudFix reads that history and "
+                       "proposes a lower throughput where the volume did not burst.")
+
 def sizing(size_gib):
     gp2_iops = min(16000, max(100, 3 * size_gib))
     gp3_iops = min(80000, max(gp2_iops, 3000))
     gp2_throughput = math.ceil(min(250, gp2_iops / 4))
-    gp3_throughput = min(2000, max(gp2_throughput, 125))
-    return {"gp2Iops": gp2_iops, "gp3Iops": gp3_iops, "provisionedIops": max(0, gp2_iops - 3000),
-            "gp2Throughput": gp2_throughput, "gp3Throughput": gp3_throughput, "provisionedThroughput": max(0, gp3_throughput - 125)}
+    # Above 170 GiB a gp2 volume bursts to 250 MiB/s. The finder keeps that on gp3 unless BurstBalance and VolumeAvgThroughput show
+    # that the volume did not use it (keepsBurstThroughput). ponytail: this script reads neither metric, so every such volume takes
+    # the finder's "no data" branch and keeps 250; a lower target for a volume that never burst needs both reads, as the finder makes them.
+    keeps_burst = size_gib > 170 and gp2_throughput < 250
+    gp3_throughput = min(2000, max(250 if keeps_burst else gp2_throughput, 125))
+    return dict({"gp2Iops": gp2_iops, "gp3Iops": gp3_iops, "provisionedIops": max(0, gp2_iops - 3000),
+                 "gp2Throughput": gp2_throughput, "gp3Throughput": gp3_throughput, "provisionedThroughput": max(0, gp3_throughput - 125)},
+                **({"gp2BurstThroughput": 250, "burstEvidence": "not-read"} if keeps_burst else {}))
 
 def volume_price(size, pricing, iops, throughput):
     storage_cost = size * pricing["storagePrice"] * 12
@@ -998,7 +1009,7 @@ def run(args):
             gate_cost = annual_cost if annual_cost is not None else 0
             checks += [("MinimalSavings", annual_savings > configuration["minimalSavings"],
                         {"annualSavings": annual_savings, "annualCost": gate_cost, "minimalSavings": configuration["minimalSavings"]},
-                        "Annual savings %s do not exceed the minimum %s." % (js_number(annual_savings), js_number(configuration["minimalSavings"]))),
+                        "Annual savings %s do not exceed the minimum %s.%s" % (js_number(annual_savings), js_number(configuration["minimalSavings"]), BURST_REASON if (settings or {}).get("burstEvidence") else "")),
                        ("MaximumSavings", annual_savings <= gate_cost, {"annualSavings": annual_savings, "annualCost": gate_cost}, "Annual savings exceed the annual cost.")]
         rows, stop = [], None
         for name, approved, value, reason in checks:
@@ -1076,6 +1087,9 @@ def run(args):
     assessment.update(findings=findings, totals=totals, coverage={"inventory_complete": inventory_complete, "discovered_count": len(ids),
                                                                  "assessed_count": len(findings) - len(unassessed), "unassessed_ids": unassessed})
     assessment["run"]["status"] = "complete" if not unassessed and inventory_complete and not omitted else "partial"  # an entry without a VolumeId has no row: not checked
+    kept_burst = sum(1 for f in findings if f["details"]["finderReportData"].get("burstEvidence"))
+    if kept_burst:
+        qualifications.append(BURST_QUALIFICATION % (kept_burst, "" if kept_burst == 1 else "s"))
     qualifications += [
         "CloudFix recommendation history was not queried; the finder's RecommendationFinalized row rests on an empty local-adapter assumption.",
         "Unchecked pipeline context: finalized recommendation history, tenant settings/discovery threshold, CUR discovery parity, pipeline persistence/monitoring and change-request revalidation.",

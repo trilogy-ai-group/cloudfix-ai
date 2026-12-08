@@ -57,17 +57,24 @@ The assessment ledger may store this value parsed; it remains a harness assessme
 
 ## Proposed settings: copy the sizing calculation exactly
 
-Only produce actionable target settings for resources passing the applicable resource checks. The following is copied verbatim from `calculateProvisionedParameters`; `volumeSizeGib` is the source `Size`.
+Only produce actionable target settings for resources passing the applicable resource checks. The following is transcribed from `calculateProvisionedParameters` and the helpers it calls; `volumeSizeGib` is the source `Size`.
 
 ```ts
 const gp2Iops = Math.min(16000, Math.max(100, 3 * volumeSizeGib));
 const gp3Iops = Math.min(80000, Math.max(gp2Iops, 3000));
 const provisionedIops = Math.max(0, gp2Iops - 3000);
 const gp2Throughput = Math.ceil(Math.min(250, gp2Iops / 4));
-const gp3Throughput = Math.min(2000, Math.max(gp2Throughput, 125));
+const keepsBurst = volumeSizeGib > 170 && gp2Throughput < 250;
+const gp3Throughput = Math.min(2000, Math.max(keepsBurst ? 250 : gp2Throughput, 125));
 const provisionedThroughput = Math.max(0, gp3Throughput - 125);
 ```
 
-Use a calculator or existing local execution tool with JavaScript-compatible numeric and `toFixed` semantics for the arithmetic. Keep all six outputs and the calculation trace; do not substitute a remembered AWS sizing rule. Throughput is MiB/s. Size is unchanged. The source target class is `gp3`, with `resourceId`, `gp3Iops` and `gp3Throughput`. Monitoring tenant/account identifiers, recommendation IDs and SNS ARNs belong to the CloudFix pipeline; do not invent them for a customer harness.
+**Burst throughput.** A gp2 volume larger than 170 GiB reaches 250 MiB/s while it has burst credits. From 171 to 332 GiB that is more than the `gp2Throughput` it sustains. The finder keeps 250 MiB/s on gp3 for such a volume unless CloudWatch shows that the volume did not use it: `BurstBalance` never fell below 100%, or the busiest minute of `VolumeAvgThroughput` stayed within `gp2Throughput` on every day the volume spent credits. A volume with no burst data keeps 250 MiB/s. This skill reads neither metric, so `keepsBurst` above is the finder's result for a volume with no burst data, and it applies to every volume from 171 to 332 GiB. Do not lower the throughput from a remembered rule or from a metric read this skill does not record. For such a volume:
+
+- also record `gp2BurstThroughput: 250` and `burstEvidence: "not-read"` in the report data;
+- end the reason of a failed `MinimalSavings` row with: "The gp3 target keeps the 250 MiB/s this volume can burst to on gp2, and gp3 bills throughput above 125 MiB/s.";
+- state the burst qualification of `assessment-guide.md`.
+
+Use a calculator or existing local execution tool with JavaScript-compatible numeric and `toFixed` semantics for the arithmetic. Keep all six outputs, the two burst fields where they apply, and the calculation trace; do not substitute a remembered AWS sizing rule. Throughput is MiB/s. Size is unchanged. The source target class is `gp3`, with `resourceId`, `gp3Iops` and `gp3Throughput`. Monitoring tenant/account identifiers, recommendation IDs and SNS ARNs belong to the CloudFix pipeline; do not invent them for a customer harness.
 
 Live `public_prices`/`billing` collection first requires a finite positive GP2 Size to establish its baseline. Supplied replay can reach the finder with missing/zero Size; do not add the live-only guard to replay. Missing Size skips parameter population in the source. Missing/zero/falsy report size skips the savings calculation. The sizing helper's ability to calculate 3,000/125 for zero does not mean the full finder approves a zero-sized resource. Report the missing/invalid input and do not invent a cost or usable conversion proposal.

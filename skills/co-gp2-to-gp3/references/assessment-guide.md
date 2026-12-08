@@ -99,6 +99,7 @@ State these run-wide `qualifications` whenever they apply:
 - The price basis: a public-price illustration, supplied costs, or every Cost Explorer qualification listed in `billing.md`, including each fallback, missing-day count and `Estimated` flag.
 - The finder does not test workload performance, utilization, instance state or the other conditions listed under limits in `checks.md`; workload safety has not been demonstrated.
 - One-time change costs and first-year savings were not established.
+- When the run sized a volume from 171 to 332 GiB (`burstEvidence` in its report data), with the count of such volumes: "`<N>` volumes larger than 170 GiB and smaller than 333 GiB: the gp3 target keeps 250 MiB/s, the most such a volume reaches on gp2 with burst credits. This check does not read the volume's burst history (CloudWatch BurstBalance), so it does not go below that. gp3 bills throughput above 125 MiB/s, so the saving is smaller, or there is none. CloudFix reads that history and proposes a lower throughput where the volume did not burst."
 
 Special outcomes:
 

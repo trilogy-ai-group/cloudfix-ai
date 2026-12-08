@@ -1131,16 +1131,21 @@ def live_refusal(ctx, live, target):
 
 
 def performance_refusal(live, target):
-    """None when the target keeps the live gp2 volume's IOPS and its throughput by the finder's rule (gp2 IOPS / 4, at most 250 MiB/s):
-    the floor the assessment's targets meet. A finding made by hand or elsewhere may not, and the change could not be reversed for 6 hours."""
-    iops = live.get("Iops")
+    """None when the target keeps the live gp2 volume's IOPS and its throughput by the finder's rule: gp2 IOPS / 4, at most 250 MiB/s,
+    and the 250 MiB/s a volume above 170 GiB can burst to (the finder's branch for a volume with no burst data, which is what the
+    assessment takes: it reads none). The assessment's targets meet this floor. A finding made by hand or elsewhere may not, and the
+    change could not be reversed for 6 hours."""
+    iops, size = live.get("Iops"), live.get("Size")
     if not isinstance(iops, int) or isinstance(iops, bool):
         return "AWS gave no IOPS for the volume, so the target cannot be checked against it"
-    throughput = max(125, math.ceil(min(250, iops / 4)))
+    sustained = max(125, math.ceil(min(250, iops / 4)))
     if target["iops"] < iops:
         return "the target's %d IOPS is below the volume's %d gp2 IOPS" % (target["iops"], iops)
-    if target["throughput_mibps"] < throughput:
-        return "the target's %d MiB/s is below the %d MiB/s of the volume's %d gp2 IOPS" % (target["throughput_mibps"], throughput, iops)
+    if size > 170 and sustained < 250:  # live_refusal has checked that Size is the finding's whole size_gib
+        if target["throughput_mibps"] < 250:
+            return "the target's %d MiB/s is below the 250 MiB/s a gp2 volume of %d GiB can burst to" % (target["throughput_mibps"], size)
+    elif target["throughput_mibps"] < sustained:
+        return "the target's %d MiB/s is below the %d MiB/s of the volume's %d gp2 IOPS" % (target["throughput_mibps"], sustained, iops)
     return None
 
 
@@ -1196,14 +1201,13 @@ def describe_resource(entry, plan):
 
 
 def peak_note(current, target):
-    """The gp2 peak the target does not keep: AWS states up to 128 MiB/s at 170 GiB or less and 250 MiB/s above (with burst credits below 334 GiB).
-    The finder's target (gp2 IOPS / 4) keeps the baseline, not the peak; the fixer keeps the finder's target and says so."""
+    """The one gp2 peak the finder's target does not keep: at 170 GiB or less a gp2 volume reaches up to 128 MiB/s with burst credits,
+    and the finder's target there is the baseline (gp2 IOPS / 4, at least 125 MiB/s). Above 170 GiB the target keeps the 250 MiB/s peak."""
     size, throughput = current.get("size_gib"), target.get("throughput_mibps")
-    peak = 128 if isinstance(size, int) and size <= 170 else 250
-    if not isinstance(size, int) or not isinstance(throughput, int) or throughput >= peak:
+    if not isinstance(size, int) or not isinstance(throughput, int) or throughput >= 128:  # a larger volume is never planned below 250
         return ""
-    return (" As gp2, a %d GiB volume can reach up to %d MiB/s while it has burst credits; the target's %d MiB/s follows CloudFix's finder (gp2 IOPS / 4), "
-            "so the volume's peak throughput can drop. If the workload needs that peak, do not approve this plan." % (size, peak, throughput))
+    return (" As gp2, a %d GiB volume can reach up to 128 MiB/s while it has burst credits; the target's %d MiB/s follows CloudFix's finder "
+            "(gp2 IOPS / 4, at least 125 MiB/s), so the volume's peak throughput can drop. If the workload needs that peak, do not approve this plan." % (size, throughput))
 
 
 def status_resource(ctx, rid, entry, rec):

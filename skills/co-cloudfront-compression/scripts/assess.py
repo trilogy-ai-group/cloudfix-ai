@@ -405,7 +405,7 @@ NO_HISTORY = "CloudFix recommendation history is not available to a standalone r
 CONFIG_REQUIRED, POLICY_REQUIRED = ("CallerReference", "Origins", "DefaultCacheBehavior", "Comment", "Enabled"), ("Id", "LastModifiedTime", "CachePolicyConfig")
 # The finder's CUR query: estimated_savings = ROUND(0.65 * weekly Data Transfer cost / 7 * 365, 2) (finder/AthenaCUR.ts). It then reports 0.
 MODEL_FACTOR, BYTES_PER_GB = Decimal("0.65"), 1024 ** 3  # AWS bills data transfer per GB of 2^30 bytes
-PRICE_PARAMS = {"ServiceCode": "AmazonCloudFront", "Filters": [{"Type": "TERM_MATCH", "Field": "usagetype", "Value": "US-DataTransfer-Out-Bytes"}], "MaxResults": 1}
+PRICE_PARAMS = {"ServiceCode": "AmazonCloudFront", "Filters": [{"Type": "TERM_MATCH", "Field": "usagetype", "Value": "US-DataTransfer-Out-Bytes"}], "MaxResults": 2}
 
 def add_skill_arguments(parser):
     # CloudFront is global: the endpoint region defaults. The mode defaults to the list-price estimate of the finder's model.
@@ -564,7 +564,7 @@ def list_price(evidence, profile):
         return None, None, {"error": record["error"], "ref": evidence.ref("pricing", position)}
     fail = lambda code, message: (None, None, {"error": {"code": code, "message": message}, "ref": evidence.ref("pricing", position)})
     listed = record["output"].get("PriceList") or []
-    if len(listed) > 1 or record["output"].get("NextToken"):  # MaxResults 1: a second product means the filter no longer names one price
+    if len(listed) > 1 or record["output"].get("NextToken"):  # a second product means the filter no longer names one price. MaxResults is 2, not 1: at 1, AWS adds a NextToken to the one product there is
         return fail("AmbiguousPrice", "GetProducts returned more than one product for US-DataTransfer-Out-Bytes, so the list price is not one known value.")
     try:  # not the Pricing JSON: a failed lookup, not "no price"; str() refuses a JSON true, which Decimal reads as 1
         found = [(item, key, dimension, Decimal(str(dimension["pricePerUnit"]["USD"]))) for item in map(json.loads, listed)
