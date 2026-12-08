@@ -32,9 +32,9 @@ Keep the run fast without changing its order. Issue independent reads in one ste
 
 Read `references/scope-and-access.md`, `references/pricing.md` and `references/assessment-guide.md` now. Read every other reference only at the stage that names it.
 
-Establish account, regions, resource selection and pricing mode. State required reads, defaults and known API charges. Verify identity and relevant access. Report missing permissions without broadening them.
+Establish account, regions, resource selection and pricing mode. State the defaults, the required reads and the known API charges in one message, then start at once: no question and no wait for a yes. Ask only when you cannot tell which AWS account or profile to use. Verify identity and relevant access. Report missing permissions without broadening them.
 
-- **Pricing mode.** `public_prices` (public list prices), `supplied` (costs supplied by the user) or `billing` (Cost Explorer estimate). If unspecified, resolve that choice once. The finder's two savings checks are part of every decision, so there is no `technical_only` mode.
+- **Pricing mode.** `public_prices` (public list prices), `supplied` (costs supplied by the user) or `billing` (Cost Explorer estimate). If unspecified, use `billing`; do not ask. The finder's two savings checks are part of every decision, so there is no `technical_only` mode.
 - **Access order, which must not be reordered.**
   1. Verify identity and the expected workload account;
   2. perform the four Pricing lookups and select and validate their dimensions, units, rates and fallbacks;
@@ -73,7 +73,7 @@ Read `references/savings.md` now. It builds on `references/pricing.md` from stag
 
 Calculate the public gp2 and gp3 annual prices from the resolved prices, take the current annual cost from the requested pricing mode, and apply the finder's savings formula and report fields exactly as written. Then complete the savings-dependent checks `MinimalSavings` and `MaximumSavings` on the unrounded values. Use a calculator or script for arithmetic and keep unrounded results. Label the actual price basis and every fallback or input substitution. Unknown amounts stay unknown.
 
-Never substitute list prices for a failed billing request unless the customer allowed that fallback; then follow the guide's conditional-request rule for the whole run. A non-finite result or missing settings for an otherwise approved volume is an assessment error, not an estimate.
+Do not ask about prices. When a `billing` run gets no usable Cost Explorer rate, follow the guide's fallback rule: price the whole run at AWS list prices and say why. List prices stand in only when billing is denied (an access-denied error) or answers without a usable rate. After an error that a rerun may fix (a throttle, a timeout, an expired session, unusable output) the run stays `billing`: the affected rows stay unpriced, and the report says so and asks for a rerun. Label every amount "your billed rate" or "AWS list price". A non-finite result or missing settings for an otherwise approved volume is an assessment error, not an estimate.
 
 ## 5. Verify
 

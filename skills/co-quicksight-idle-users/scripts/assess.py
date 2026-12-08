@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from decimal import Decimal, ROUND_HALF_UP
@@ -212,6 +213,18 @@ def self_check(out_dir):
                 problems.append("evidence reference does not resolve: " + reference)
     return problems
 
+LIST_PRICE_CODES = frozenset(("AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "UnauthorizedException", "DataUnavailableException"))
+
+def list_price_fallback(failure):
+    """(allowed, note) under --allow-public-fallback: AWS list prices stand in for a denied read or a billing answer without a usable rate, never for
+    an error a rerun may fix (a throttle, a timeout, an expired session, unusable output) or for a read a replay folder does not hold."""
+    code = (failure.get("error") or {}).get("code")
+    if code:
+        return code in LIST_PRICE_CODES, None if code in LIST_PRICE_CODES else "Billing returned %s, an error that a rerun may fix, so AWS list prices do not stand in: rerun the check." % code
+    if failure.get("unread") or "missing" in failure:
+        return False, None
+    return (True, None) if failure.get("kind") == "missing_evidence" else (False, "Billing returned data the method cannot use, so AWS list prices do not stand in: check the saved response and rerun.")
+
 def display_id(row):
     """The Resource cell of the report tables."""
     return row["id"]
@@ -244,9 +257,10 @@ def report_table(assessment):
     if recommended:
         if totals.get("basis"):
             period = next((row["costs"]["source_period"] for row in recommended if row["costs"].get("source_period")), {"start": "?", "end": "?"})
-            caption = {"public_price": "AWS public prices", "caller_supplied": "Supplied prices", "resource_billed": "Billed costs",
-                       "account_effective_rate": "Account and region effective billing rate for %s to %s (end exclusive)" % (period["start"][:10], period["end"][:10])}
-            lines += ["", caption[totals["basis"]] + "; estimate for the proposed configuration. Currency: %s." % totals["currency"]]
+            caption = {"public_price": "Priced at AWS list price (AWS public prices)", "caller_supplied": "Supplied prices", "resource_billed": "Priced at your billed rate (billed costs)",
+                       "account_effective_rate": "Priced at your billed rate (account and region effective billing rate for %s to %s, end exclusive)" % (period["start"][:10], period["end"][:10])}
+            notes = "".join("; " + note for note in assessment.get("details", {}).get("price_notes") or [])  # what the label alone does not say: a fallback, a default rate
+            lines += ["", caption[totals["basis"]] + notes + "; estimate for the proposed configuration. Currency: %s." % totals["currency"]]
         lines += ["", "| Resource | Region | Proposed change | Current per year | After per year | Savings per year |", "| --- | --- | --- | ---: | ---: | ---: |"]
         lines += ["| %s | %s | %s | %s | %s | %s |" % (display_id(row), row["resource"]["region"], describe_change(row), amount(row["costs"].get("current_annual")),
                   amount(row["costs"].get("target_annual")), amount(row["costs"].get("annual_savings"))) for row in included[:25]]
@@ -275,7 +289,7 @@ def report_table(assessment):
     lines += report_notes(assessment) + [""] + ["- " + text for text in assessment.get("qualifications", [])]
     lines += ["- Run-level %s: %s" % (issue["kind"].replace("_", " "), issue["message"]) for issue in assessment["issues"]
               if issue.get("resource_id") is None and issue["kind"] != "qualification"]
-    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account?"]
+    lines += report_bullets(assessment) + ["", REPORT_FOOTER, "", "Want to explore more savings with a free [CloudFix](https://cloudfix.com/) account? (It requires a small install: an AWS CloudFormation stack with read-only roles, about 5 minutes.)"]
     return "\n".join(lines) + "\n"
 
 def row_reason(row, assessment):
@@ -416,7 +430,7 @@ ASSET_SEARCHES = (("analyses", "SearchAnalyses", "QUICKSIGHT_USER", "AnalysisSum
 
 def add_skill_arguments(parser):
     parser.add_argument("--billing-profile", help="AWS CLI profile for Cost Explorer (default: --profile)")
-    parser.add_argument("--allow-public-fallback", action="store_true", help="the customer accepts list-price estimates if the billing read fails or gives no usable rate")
+    parser.add_argument("--allow-public-fallback", action="store_true", help="list-price estimates if the billing read is denied or gives no usable rate")
     parser.add_argument("--user-arn", action="append", help="assess this QuickSight user ARN (repeatable); default: every user in the default namespace")
     parser.add_argument("--days-for-idle-user", type=int, help="idle window in days, 15 to 90; default 30")
     parser.add_argument("--protected-users-pattern", help="case-insensitive regular expression; a matching UserName is never recommended")
@@ -429,8 +443,8 @@ def describe_change(row):
     return "Grant %s owner permissions on %d listed assets, then delete the user" % (receiver, listed) if listed else "Delete the user (no listed assets; receiver %s)" % receiver
 
 def report_headline(assessment, recommended):
-    if not recommended:
-        return "**Savings not established.**"
+    if not recommended:  # a complete run decided every user: it checked them and recommends none
+        return "**Checked, nothing to recommend.**" if assessment["run"]["status"] == "complete" else "**Savings not established.**"
     return "**%d idle %s found; %s.**" % (len(recommended), RESOURCE_NOUN if len(recommended) == 1 else RESOURCE_NOUN + "s",
                                           "no cost was requested" if assessment["scope"]["pricing_mode"] == "technical_only" else "savings not totaled")
 
@@ -461,20 +475,23 @@ class Pacer:
     """Nonterminal CloudTrail pages in one region start at least PACING_SECONDS after the previous page started."""
 
     def __init__(self, clock=time.monotonic, sleep=time.sleep):
-        self.clock, self.sleep, self.last = clock, sleep, None
+        self.clock, self.sleep, self.last, self.lock = clock, sleep, None, threading.Lock()
 
     def wait(self):
-        now = self.clock()
-        if self.last is not None and now - self.last < PACING_SECONDS:
-            self.sleep(PACING_SECONDS - (now - self.last))
+        with self.lock:  # the slices of one walk share the region's rate
             now = self.clock()
-        self.last = now
+            if self.last is not None and now - self.last < PACING_SECONDS:
+                self.sleep(PACING_SECONDS - (now - self.last))
+                now = self.clock()
+            self.last = now
 
 def lookup(evidence, pacer, file, params, region, profile):
     """One LookupEvents read, paced on a live run. A throttled answer is asked again; every attempt stays in the evidence."""
     for delay in RETRY_DELAYS + (None,):
         evidence.replay or pacer.wait()
         record, position = evidence.read(file, "cloudtrail", "LookupEvents", params, region, profile)
+        if not evidence.replay and record is not None:  # the slices of one walk read at the same time, so the record's place is looked up, not counted
+            position = next((index for index, saved in enumerate(getattr(evidence, "files", {}).get(file) or []) if saved is record), position)
         if evidence.replay or delay is None or (record.get("error") or {}).get("code") not in THROTTLED:  # a replay's read already returns the last attempt
             return record, position
         pacer.sleep(delay)
@@ -510,15 +527,73 @@ def walk_issue(walk, ending="."):
     return {"message": "LookupEvents in %s %s%s" % (walk["region"], detail, ending), "evidence_refs": walk["refs"][-1:],
             "request": walk.get("missing") or {"kind": "aws_read", "name": "LookupEvents", "service": "cloudtrail", "region": walk["region"], "parameters": walk["params"]}}
 
+SLICES, SLICE_WORKERS = 12, 3
+
 def walk_user(evidence, file, region, user, window, profile, pacer, pages=None):
     """All LookupEvents pages for one user in one region until a match. Returns {finished, eventTime, error|missing, refs}.
-    pages holds this region's reads by request: users whose UserName ends in the same name (RoleA/alice, RoleB/alice) share them."""
+    pages holds this region's reads by request: users whose UserName ends in the same name (RoleA/alice, RoleB/alice) share them.
+    The first page is the whole window. A walk with more pages reads the rest of the window, from its start to one second past the
+    last event of the first page (never past the window's end), as SLICES equal time slices, SLICE_WORKERS at a time under the
+    region's one pacer, and judges them newest first. It reads the rest as the one chain of pages instead when the first page's
+    last event has no usable time, or on a replay whose evidence holds no slice of this user."""
+    pages = {} if pages is None else pages
+    first = walk_slice(evidence, file, region, user, window, profile, pacer, pages, first_page_only=True)
+    oldest, judged = first.pop("oldest", None), first.pop("judged", [])
+    if not first.pop("more", False):
+        return first
+    try:
+        start, end = parse_time(window[0]), min(parse_time(iso_js(oldest)) + datetime.timedelta(seconds=1), parse_time(window[1]))  # one second past the last event read, so no event of that second is left out, but never past the window
+    except (ValueError, TypeError, AttributeError):
+        start = end = None
+    attributes = [{"AttributeKey": "Username", "AttributeValue": (user.get("UserName") or "").split("/")[-1]}]
+    # A replay follows the layout its evidence has: slices if it holds a read of this user over another window than the whole one, else the one chain of pages.
+    sliced = not evidence.replay or any(isinstance(record, dict) and isinstance(record.get("input"), dict) and record["input"].get("LookupAttributes") == attributes
+                                        and (record["input"].get("StartTime"), record["input"].get("EndTime")) != tuple(window) for record in evidence.files.get(file) or [])
+    token = first.pop("token")
+    if start is None or not start < end or not sliced:  # also a first page without a usable time: the rest of the walk is one chain, as the first page's token says
+        results = [walk_slice(evidence, file, region, user, window, profile, pacer, pages, token=token)]
+    else:
+        step = (end - start) / SLICES
+        bounds = [(iso_js(start + step * i), iso_js(end if i == SLICES - 1 else start + step * (i + 1))) for i in reversed(range(SLICES))]  # newest first
+        found = []  # indexes of slices with a match; an older slice stops reading
+        def one(index):
+            slice_result = walk_slice(evidence, file, region, user, bounds[index], profile, pacer, pages, halt=lambda: any(i < index for i in found), judged=judged)
+            if slice_result.get("eventTime"):
+                found.append(index)
+            return slice_result
+        if evidence.replay:
+            results = []
+            for index in range(SLICES):
+                results.append(one(index))
+                if results[-1].get("eventTime") or not results[-1]["finished"]:
+                    break
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=SLICE_WORKERS) as pool:
+                results = list(pool.map(one, range(SLICES)))
+    refs, untimed = list(first["refs"]), first.get("error") if first.get("untimed") else None
+    for slice_result in results:
+        refs += slice_result["refs"]
+        if slice_result.get("eventTime"):
+            return {"finished": True, "eventTime": slice_result["eventTime"], "refs": refs}
+        if not slice_result["finished"]:
+            return dict(slice_result, refs=refs)
+        untimed = untimed or slice_result.get("error")
+    return dict({"finished": True, "eventTime": None, "refs": refs}, **({"error": untimed, "params": {"LookupAttributes": attributes, "StartTime": window[0], "EndTime": window[1]}} if untimed else {}))
+
+def walk_slice(evidence, file, region, user, window, profile, pacer, pages, first_page_only=False, token=None, halt=None, judged=()):
+    """walk_user's chain of pages for one time window. Returns {finished, eventTime, refs}, with error and params or missing when
+    a read failed or is absent, and halted: True (finished stays False) when halt() stopped it before a page.
+    With first_page_only, a first page that has a NextToken and no timed match also returns {more: True, token, oldest: the EventTime
+    of its last event, judged: its events, untimed} and reads no further.
+    A slice skips the judged events: the newest slice reads that last second again, and the chain never judges a first-page event twice."""
     name = (user.get("UserName") or "").split("/")[-1]
-    params = {"LookupAttributes": [{"AttributeKey": "Username", "AttributeValue": name}], "StartTime": window[0], "EndTime": window[1]}
-    result, seen, untimed, pages = {"finished": False, "eventTime": None, "refs": []}, set(), False, {} if pages is None else pages
+    params = dict({"LookupAttributes": [{"AttributeKey": "Username", "AttributeValue": name}], "StartTime": window[0], "EndTime": window[1]}, **({"NextToken": token} if token else {}))
+    result, seen, untimed = {"finished": False, "eventTime": None, "refs": []}, {token} if token else set(), False  # a chain that goes on from a first page has already seen that page's token
     if not name:
         return dict(result, missing={"kind": "input", "name": "UserName for " + user["Arn"]})
     while True:
+        if halt and halt():
+            return dict(result, halted=True)
         key = json.dumps(params, sort_keys=True)
         if key not in pages:
             pages[key] = lookup(evidence, pacer, file, params, region, profile)
@@ -531,6 +606,8 @@ def walk_user(evidence, file, region, user, window, profile, pacer, pages=None):
         if not isinstance(record["output"].get("Events"), list):  # collection.md: CloudTrail writes a zero-match page as Events: [], so anything else is not an empty page
             return dict(result, error={"code": "MalformedCloudTrailEvent", "message": "the page has no Events list, so the user's activity is unknown"}, params=params)
         for event in record["output"]["Events"]:
+            if event in judged:
+                continue
             try:
                 matched, event_time = matched_event_time(event, user, source_of(user), region)
                 if matched and not isinstance(event_time, (str, type(None))):
@@ -548,6 +625,10 @@ def walk_user(evidence, file, region, user, window, profile, pacer, pages=None):
             return dict(result, finished=True, **({"error": {"code": "MalformedCloudTrailEvent", "message": "an event that matches this user has no EventTime, so the user's activity is unknown"}, "params": params} if untimed else {}))
         if not isinstance(following, str) or following in seen:  # never a walk without end
             return dict(result, error={"code": "InvalidPageToken", "message": "LookupEvents returned a repeated or non-string NextToken, so the walk is incomplete"}, params=params)
+        if first_page_only:
+            events = record["output"]["Events"]
+            untimed_error = {"code": "MalformedCloudTrailEvent", "message": "an event that matches this user has no EventTime, so the user's activity is unknown"}
+            return dict(result, more=True, token=following, oldest=events[-1].get("EventTime") if events and isinstance(events[-1], dict) else None, judged=events, untimed=untimed, **({"error": untimed_error} if untimed else {}))
         seen.add(following)
         params = dict(params, NextToken=following)
 
@@ -924,8 +1005,12 @@ def run(args):
     assessment["details"].update(users_listed=len(listed), users_dropped=dropped, allowed_role_users_scanned=len(scanned))
     if duplicated:
         issues.append({"kind": "qualification", "stage": "collection", "message": "%d listed user records repeated the ARN of an earlier record; the last record of each ARN was assessed, once." % duplicated})
+    # a listed user with no complete record is not checked: the run is partial and the report says so (a dropped duplicate of a listed user is checked)
+    unchecked = dropped - sum(1 for user in listed if isinstance(user, dict) and user.get("Arn") in by_arn and not all(user.get(key) is not None for key in ("Arn", "PrincipalId", "Role", "IdentityType")))
     if dropped:
         issues.append({"kind": "qualification", "stage": "collection", "message": "%d listed user records lacked Arn, PrincipalId, Role or IdentityType and were not normalized; they are kept in evidence/list-users.json." % dropped})
+    if unchecked:
+        qualifications.append("%d listed user records lacked Arn, PrincipalId, Role or IdentityType and were not assessed; they are kept in evidence/list-users.json." % unchecked)
     # 3. regions, probes and walks for every allowed-role user, one worker per region
     window, regions, probes, walks, activity_failure = (iso_js(as_of - datetime.timedelta(days=days)), iso_js(as_of)), [], {}, {}, None
     if scanned:
@@ -1064,8 +1149,9 @@ def run(args):
         billing, billing_failure = collect_cost_explorer(evidence, account, as_of, request.get("billing_profile") or profile)
         assessment["details"]["billing_method"] = "cost_explorer"
         detail = (" %s: %s." % (billing_failure["error"]["code"], str(billing_failure["error"]["message"]).rstrip("."))) if (billing_failure or {}).get("error") else ""
-        # The customer accepted list-price estimates: per user without a billed rate, never for the run, and every billed amount stays as it is.
-        if request.get("allow_public_fallback") and not (billing_failure or {}).get("unread"):  # a read that a replay folder does not hold is the next read, not a reason to quote
+        # The run allows list-price estimates (--allow-public-fallback): per user without a billed rate, never for the run, and every billed amount stays as it is.
+        allowed, note = list_price_fallback(billing_failure) if billing_failure else (True, None)  # only a denied read or no usable usage gets a quote: not an unread replay record, an error a rerun may fix or data the method rejects
+        if request.get("allow_public_fallback") and allowed:
             quote_kinds = sorted({KIND_BY_ROLE[by_arn[arn]["Role"]] for arn in quotable} - set((billing or {}).get("kinds", {})))
         if quote_kinds:
             fallback = billing_failure["message"] + detail if billing_failure else "Cost Explorer gave no usable rate for the %s kind." % " and ".join(quote_kinds)
@@ -1075,8 +1161,8 @@ def run(args):
                 billing = billing_failure = None
         elif billing_failure and billing_failure["kind"] != "missing_evidence":
             issues.append(dict({"kind": billing_failure["kind"], "stage": "collection" if billing_failure["kind"] == "read_error" else "costing", "resource_id": None,
-                                "message": "Cost Explorer gave no rate: " + billing_failure["message"] + detail + (" The amounts stay unpriced." if request.get("allow_public_fallback") else
-                                                                                                                  " The amounts stay unpriced; with the customer's consent, a run with --allow-public-fallback adds a conditional list-price quote for each user without a billed rate."),
+                                "message": "Cost Explorer gave no rate: " + billing_failure["message"] + detail + (" The amounts stay unpriced." + (" " + note if note else "") if request.get("allow_public_fallback") else
+                                                                                                                  " The amounts stay unpriced; a run with --allow-public-fallback adds a conditional list-price quote for each user without a billed rate."),
                                 "request": billing_failure.get("request") or {"kind": "aws_read", "name": "GetCostAndUsage", "service": "ce", "region": "us-east-1"}},
                                **({"evidence_refs": [billing_failure["ref"]]} if billing_failure.get("ref") else {})))
     public = price_failure = None
@@ -1090,7 +1176,7 @@ def run(args):
                                **({"request": price_failure["request"]} if price_failure.get("request") else {}), **({"evidence_refs": [price_failure["ref"]]} if price_failure.get("ref") else {})))
         if fallback:  # written after the price reads, so it names the quotes that exist
             names = [by_arn[arn].get("UserName") or arn for arn in quotable if KIND_BY_ROLE[by_arn[arn]["Role"]] in (public or {}).get("kinds", {})]
-            qualifications.insert(0, "Billed costs were tried first and were not available: %s As the customer accepted, list prices were tried for each user without a billed rate that passed every other check: %s. "
+            qualifications.insert(0, "Billed costs were tried first and were not available: %s List prices were tried for each user without a billed rate that passed every other check: %s. "
                                      "A quote is not a cost or a saving and is in no total; the billed amounts are unchanged."
                                      % (fallback, "a conditional list-price quote is on " + ", ".join(names) if names else "no list rate was established, so no user carries a quote"))
         qualifications.append("Public prices: each quote is the AWS list rate of one monthly subscription of the user's role at the Enterprise edition, times 12 (edition read: %s). It is conditional, not a billed cost: "
@@ -1187,7 +1273,7 @@ def run(args):
                 checks.append(check("DontFixItOptOut", "pass", {"key": OPT_OUT_TAG, "observed": "" if observations else None}))
         failed_names = {row["name"] for row in checks if row["status"] == "fail"}
         if quote:
-            needs.append({"stage": "costing", "message": "Conditional list-price quote: %s USD a year (%s USD per user-month, the monthly Enterprise plan, times 12). The account's plan is not established and an annual plan is listed lower, so this is not a calculated saving and is not totaled."
+            needs.append({"stage": "costing", "message": "Conditional quote at AWS list price: %s USD a year (%s USD per user-month, the monthly Enterprise plan, times 12). The account's plan is not established and an annual plan is listed lower, so this is not a calculated saving and is not totaled."
                           % (js_number(quote["annualCostPerUser"]), js_number(quote["monthlyUnitRate"])), "request": {"kind": "input", "name": "The account's QuickSight plan (monthly or annual), or a supplied per-user annual cost (--pricing-mode supplied)"}})
         decision = "not_recommended" if failed_names else "error" if errors else "needs_evidence" if needs else "recommended"
         finding = {"id": arn, "resource": {"id": arn, "type": RESOURCE_TYPE, "region": arn.split(":")[3]}, "decision": decision, "checks": checks}
@@ -1244,8 +1330,8 @@ def run(args):
         totals.update({field: sum(f["costs"][field] for f in recommended) for field in ("current_annual", "target_annual", "annual_savings")})
     elif recommended:
         totals["reason_not_totaled"] = "No cost was requested (technical_only); the recommended rows carry no amounts."
-    assessment.update(findings=findings, totals=totals, coverage={"inventory_complete": True, "discovered_count": len(scope_ids), "assessed_count": len(findings) - len(unassessed), "unassessed_ids": unassessed})
-    assessment["run"]["status"] = "complete" if not unassessed else "partial"
+    assessment.update(findings=findings, totals=totals, coverage={"inventory_complete": not unchecked, "discovered_count": len(scope_ids), "assessed_count": len(findings) - len(unassessed), "unassessed_ids": unassessed})
+    assessment["run"]["status"] = "complete" if not unassessed and not unchecked else "partial"  # a dropped duplicate of a listed user is still checked
     qualifications += ["A completed ListUsers read of the default namespace returned no users."] if not scope_ids else []
     qualifications += [
         "Only the default namespace was assessed. No activity identified under the finder's predicates is not proof that deletion is safe.",

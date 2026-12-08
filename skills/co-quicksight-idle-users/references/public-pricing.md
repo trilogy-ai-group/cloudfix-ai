@@ -1,6 +1,6 @@
 # `public_prices` mode: subscription pricing evidence and quotation
 
-Read this at stages 2 and 4 of `guided.md` only when the customer explicitly asked for a public-price estimate (`scope.pricing_mode:"public_prices"`). A failed billing read brings you here only when the customer accepted list-price estimates for that case (`references/billing-cost-explorer.md`). `savings.md` holds the savings formula and the limits of this per-user model.
+Read this at stages 2 and 4 of `guided.md` only when the customer explicitly asked for a public-price estimate (`scope.pricing_mode:"public_prices"`). A failed billing read brings you here too, for the users without a billed rate (`references/billing-cost-explorer.md`). `savings.md` holds the savings formula and the limits of this per-user model.
 
 If the pricing page cannot be fetched, or it does not establish the rate for the confirmed edition, plan and role, the quotation is unknown: the row is `error` for a failed fetch and `needs_evidence` otherwise, `costs` is `not_calculated`, and the issue names the page. The reference rates below are a check against the fetched page, never a substitute for it.
 

@@ -81,7 +81,13 @@
           "findings": {
             "items": {
               "if": {"properties": {"decision": {"const": "recommended"}}},
-              "then": {"properties": {"costs": {"properties": {"status": {"const": "calculated"}}}}}
+              "then": {
+                "description": "A priced mode states a saving on every recommendation, unless details.savings_not_established says why the model cannot attribute one (a rerun reads the same).",
+                "anyOf": [
+                  {"properties": {"costs": {"properties": {"status": {"const": "calculated"}}}}},
+                  {"required": ["details"], "properties": {"details": {"required": ["savings_not_established"], "properties": {"savings_not_established": {"type": "string", "minLength": 1}}}}}
+                ]
+              }
             }
           }
         }
