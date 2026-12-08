@@ -500,6 +500,8 @@ def read_outcome(record, position, file, pointer):
         return False, ref + "/error", {"error": record["error"], "ref": ref + "/error"}
     return True, ref + (pointer if pointer.rsplit("/", 1)[1] in record["output"] else "/output"), None  # never a pointer to a key the response lacks
 
+EMPTY_SERIES = "The complete series returned no datapoints; download volume is unknown, not zero."
+
 def observe_traffic(ids, results, week, reason_if_missing):
     """details.download_traffic per distribution from the merged GetMetricData results; (observations, affected ids)."""
     observations, affected = {}, []
@@ -512,7 +514,7 @@ def observe_traffic(ids, results, week, reason_if_missing):
             entry.update(datapoints=len(merged["values"]), reason=("A page of the series returned status %s; download volume is unknown." if merged["status"] in ("InternalError", "Forbidden") else
                                                                     "The series ended with status %s; download volume is unknown.") % merged["status"])
         elif not merged["values"]:
-            entry.update(datapoints=0, reason="The complete series returned no datapoints; download volume is unknown, not zero.")
+            entry.update(datapoints=0, reason=EMPTY_SERIES)
         elif not all(type(value) in (int, float) and math.isfinite(value) for value in merged["values"]):
             entry.update(datapoints=len(merged["values"]), reason="A datapoint of the series is not a finite number; download volume is unknown.")
         else:
@@ -619,7 +621,9 @@ def report_notes(assessment):
     return lines
 
 def report_bullets(assessment):
-    return []
+    """Why a recommended row shows no saving: the reason beside the "—" of its Savings cell."""
+    return ["- " + row["details"]["savings_not_established"] for row in assessment["findings"]
+            if row["decision"] == "recommended" and row.get("details", {}).get("savings_not_established")]
 
 def run(args):
     out_dir = args.out
@@ -801,7 +805,7 @@ def run(args):
         record, position = configs[distribution_id]
         ok, ref, failure = read_outcome(record, position, "get-distribution-config-" + distribution_id, "/output/DistributionConfig")
         config = usable_config(record) if ok else None
-        stop, disabled = None, []
+        stop, disabled, counts = None, [], None
         if ok and config is None:
             failure = {"error": {"code": "IncompleteResponse", "message": "GetDistributionConfig for %s returned an incomplete distribution config" % distribution_id}, "ref": ref, "derived": True}
         refs += [ref] if ref else []
@@ -856,6 +860,14 @@ def run(args):
         priced = estimate(observed, price) if public and price is not None and observed is not None else None
         no_price = (None if priced or not public else "The CloudFront list price could not be read, so no annual cost was estimated." if price is None
                     else "Download volume for the billing week is unknown, so no annual cost was estimated: %s." % traffic.get(distribution_id, ({},))[0].get("reason", "not read").rstrip("."))
+        # a saving the model cannot attribute although every read worked: a rerun reads the same, so the verdict stands and the saving is "not established"
+        week_read = observed is not None or traffic.get(distribution_id, ({},))[0].get("reason") == EMPTY_SERIES
+        unestablished = None if stop or not public or price is None or not week_read else (
+            "%s already compresses on %d of its %d cache behaviors, and its download metric covers the whole distribution, so the saving of enabling "
+            "compression on the others is not established." % (distribution_id, counts["behaviorCount"] - counts["compressionDisabledBehaviorCount"], counts["behaviorCount"])
+            if counts and counts["behaviorCount"] > counts["compressionDisabledBehaviorCount"] > 0 else
+            "CloudWatch returned no download datapoints for %s in the billing week, which does not prove zero downloads, so the saving is not established." % distribution_id
+            if observed is None else None)
         if stop:
             checks.append(("MaximumSavings", None, None, stop))
         elif public:
@@ -901,7 +913,10 @@ def run(args):
                            "request": {"kind": "aws_read", "name": name, "service": "cloudfront", "region": region, "parameters": params}})
         issues += [{"kind": "missing_evidence", "stage": "collection", "resource_id": distribution_id, "message": "The %s response for %s was not supplied." % (name, distribution_id), "request": request_} for name, request_ in missing]
         decision = "not_recommended" if any(row["status"] == "fail" for row in rows) else "error" if read_errors else "needs_evidence" if missing else "recommended"
-        if decision == "recommended" and no_price:  # a priced mode states a price on every recommendation; the technical verdict alone is technical_only's
+        if decision == "recommended" and unestablished:
+            details["savings_not_established"] = unestablished
+            issues.append({"kind": "qualification", "stage": "costing", "resource_id": distribution_id, "message": unestablished})
+        elif decision == "recommended" and no_price:  # a priced mode states a price on every recommendation; the technical verdict alone is technical_only's
             decision = "needs_evidence"
             issues.append({"kind": "missing_evidence", "stage": "costing", "resource_id": distribution_id, "message": "%s passes the checks, but %s%s" % (
                 distribution_id, no_price[0].lower() + no_price[1:], " Rerun with --economics-mode technical_only for the technical verdict alone."),
@@ -918,7 +933,7 @@ def run(args):
         if priced:
             current, savings, expression = priced
             costs = {"status": "not_calculated", "basis": "public_price", "currency": "USD", "current_annual": current}
-            if decision == "recommended":
+            if decision == "recommended" and not unestablished:
                 costs = {"status": "calculated", "basis": "public_price", "estimation_method": "model_estimate", "currency": "USD", "source_period": {"start": week[0], "end": week[1]},
                          "current_annual": current, "target_annual": float(Decimal(repr(current)) - Decimal(repr(savings))), "annual_savings": savings}
             details["public_price_estimate"] = {"label": "CloudFix model estimate, not tracked by CloudFix", "tracked_by_cloudfix": False, "native_final_annual_savings": 0,
@@ -936,12 +951,14 @@ def run(args):
     assessment.update(findings=findings, coverage={"inventory_complete": selection is None or all(configs[i][0] is not None and ("output" in configs[i][0] or configs[i][0]["error"]["code"] == "NoSuchDistribution") for i in ids), "discovered_count": len(ids), "assessed_count": len(findings) - len(unassessed), "unassessed_ids": unassessed})
     assessment["run"]["status"] = "complete" if not unassessed and not unchecked else "partial"  # a returned record that could not be read was not checked
     recommended = [row for row in findings if row["decision"] == "recommended"]
-    if public and recommended:  # every recommended row is priced in this mode; the total adds them
+    unestablished = [row["id"] for row in recommended if row["costs"].get("annual_savings") is None]
+    if public and recommended and not unestablished:  # every recommended row is priced; the total adds them
         assessment["totals"].update(basis="public_price", estimation_method="model_estimate", currency="USD",
                                     **{field: float(sum(Decimal(repr(row["costs"][field])) for row in recommended)) for field in ("current_annual", "target_annual", "annual_savings")})
         del assessment["totals"]["reason_not_totaled"]
-    elif public:
-        assessment["totals"]["reason_not_totaled"] = "No distribution is recommended with an estimate."
+    elif public:  # an unknown row amount makes the total unknown
+        assessment["totals"]["reason_not_totaled"] = ("No distribution is recommended with an estimate." if not recommended else
+                                                      "The saving is not established for %s (see its qualification), so no total is stated." % ", ".join(unestablished))
     if supplied is not None:
         included = [row for row in findings if row["decision"] == "recommended" and row["details"].get("historical_cur_illustration")]
         def total(field):  # null when no row is included or an included amount is unknown: neither is a total of 0

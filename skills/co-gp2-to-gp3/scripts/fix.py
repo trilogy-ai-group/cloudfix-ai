@@ -977,11 +977,12 @@ STEPS = (
      "check": "use a snapshot only if its `VolumeId` is `<volume-id>` and its `StartTime` is no earlier than 15 minutes before the plan was made "
               "(`created_at` in `plan.json`). None after a few minutes: no snapshot was made, plan again.",
      "permission": "`ec2:DescribeSnapshots`"},
-    {"id": "wait_snapshot", "title": "Wait for the snapshot", "when": "apply, every 15 seconds", "service": "ec2", "operation": "DescribeSnapshots",
+    {"id": "wait_snapshot", "title": "Wait for the snapshot", "when": "apply, every 15 seconds, and again before step 8 in a run that resumes after the snapshot completed", "service": "ec2", "operation": "DescribeSnapshots",
      "params": {"SnapshotIds": ["<snapshot-id>"]},
-     "check": "`State` is `completed` before the volume is changed; `error` fails the volume, and the run goes on with the other volumes.",
+     "check": "`State` is `completed` before the volume is changed; `error` fails the volume, and the run goes on with the other volumes. "
+              "Before step 8 in a resumed run, the snapshot must still exist, be `completed` and be of this volume; otherwise the volume fails, unchanged.",
      "permission": "`ec2:DescribeSnapshots`"},
-    {"id": "modify_volume", "title": "Change the volume to gp3", "when": "apply, after steps 2 and 3 pass again", "service": "ec2", "operation": "ModifyVolume",
+    {"id": "modify_volume", "title": "Change the volume to gp3", "when": "apply, after steps 7, 2 and 3 pass again", "service": "ec2", "operation": "ModifyVolume",
      "params": {"VolumeId": "<volume-id>", "VolumeType": "gp3", "Iops": "<iops>", "Throughput": "<throughput>"},
      "check": "it answers with a `VolumeModification`; AWS cannot cancel it once submitted.", "permission": "`ec2:ModifyVolume`",
      "recovery": "`VolumeModificationRateExceeded`: nothing changed; AWS names when the next modification is allowed, run it again then. "
@@ -1191,7 +1192,18 @@ def describe_resource(entry, plan):
               if isinstance(costs.get("annual_savings"), (int, float)) else "no saving estimate in the finding")
     return ("%s (gp2, %s GiB, %s IOPS, %s, %s) changes to gp3 with %s IOPS and %s MiB/s, size unchanged, for %s. A snapshot of it is taken first "
             "and kept as the recovery point until `cleanup` runs after you approve it, or after the retention date you set at approval. Nothing changes until you say yes." % (
-                rid, current.get("size_gib"), current.get("iops"), current.get("state"), where, target.get("iops"), target.get("throughput_mibps"), saving))
+                rid, current.get("size_gib"), current.get("iops"), current.get("state"), where, target.get("iops"), target.get("throughput_mibps"), saving)) + peak_note(current, target)
+
+
+def peak_note(current, target):
+    """The gp2 peak the target does not keep: AWS states up to 128 MiB/s at 170 GiB or less and 250 MiB/s above (with burst credits below 334 GiB).
+    The finder's target (gp2 IOPS / 4) keeps the baseline, not the peak; the fixer keeps the finder's target and says so."""
+    size, throughput = current.get("size_gib"), target.get("throughput_mibps")
+    peak = 128 if isinstance(size, int) and size <= 170 else 250
+    if not isinstance(size, int) or not isinstance(throughput, int) or throughput >= peak:
+        return ""
+    return (" As gp2, a %d GiB volume can reach up to %d MiB/s while it has burst credits; the target's %d MiB/s follows CloudFix's finder (gp2 IOPS / 4), "
+            "so the volume's peak throughput can drop. If the workload needs that peak, do not approve this plan." % (size, peak, throughput))
 
 
 def status_resource(ctx, rid, entry, rec):
@@ -1412,20 +1424,31 @@ def handle_snapshot_requested(ctx, rid, entry, rec):
         rec.pop("answer_lost", None)
         rec["snapshot_id"], rec["snapshot_adopted"] = snapshot["SnapshotId"], True
         ctx.save()
+    snapshot = recovery_snapshot(ctx, rid, rec, since(rec) < RECONCILE_GRACE)
+    if snapshot is None:
+        return
+    if snapshot.get("State") == "completed":
+        ctx.move(rid, "snapshot_completed", snapshot_tags=tags_of(snapshot), snapshot_seen_in_run=len(ctx.execution["runs"]))
+    elif snapshot.get("State") == "error":
+        ctx.move(rid, "failed", "snapshot %s failed: %s; the volume is unchanged, plan again" % (rec["snapshot_id"], snapshot.get("StateMessage") or "state error"))
+
+
+def recovery_snapshot(ctx, rid, rec, new=False):
+    """The recorded snapshot as AWS shows it now, or None when this run cannot go on with it (the volume was moved or halted).
+    `new`: a snapshot just created can take a moment to show, so its absence is not yet final."""
     record = ctx.call("wait_snapshot", rid)
     if "error" in record:
         if record["error"]["code"] == "InvalidSnapshot.NotFound":
-            if since(rec) < RECONCILE_GRACE:
-                return  # a new snapshot can take a moment to show
-            return ctx.move(rid, "failed", "snapshot %s no longer exists, so there is no recovery point; the volume is unchanged, plan again" % rec["snapshot_id"])
-        return ctx.read_failed(rid, "snapshot %s" % rec["snapshot_id"], "%s: %s" % (record["error"]["code"], record["error"]["message"]))
+            if not new:
+                ctx.move(rid, "failed", "snapshot %s no longer exists, so there is no recovery point; the volume is unchanged, plan again" % rec["snapshot_id"])
+            return None
+        ctx.read_failed(rid, "snapshot %s" % rec["snapshot_id"], "%s: %s" % (record["error"]["code"], record["error"]["message"]))
+        return None
     snapshot = (record["output"].get("Snapshots") or [{}])[0]
     if snapshot.get("VolumeId") != rid:
-        return ctx.move(rid, "failed", "snapshot %s is of %s, not %s; nothing more is sent" % (rec["snapshot_id"], snapshot.get("VolumeId"), rid))
-    if snapshot.get("State") == "completed":
-        ctx.move(rid, "snapshot_completed", snapshot_tags=tags_of(snapshot))
-    elif snapshot.get("State") == "error":
-        ctx.move(rid, "failed", "snapshot %s failed: %s; the volume is unchanged, plan again" % (rec["snapshot_id"], snapshot.get("StateMessage") or "state error"))
+        ctx.move(rid, "failed", "snapshot %s is of %s, not %s; nothing more is sent" % (rec["snapshot_id"], snapshot.get("VolumeId"), rid))
+        return None
+    return snapshot
 
 
 def handle_snapshot_completed(ctx, rid, entry, rec):
@@ -1433,7 +1456,14 @@ def handle_snapshot_completed(ctx, rid, entry, rec):
     if error:
         return ctx.read_failed(rid, "the modifications", error)
     ours = our_modification(ctx, modifications, entry["target"])
-    if ours is None:  # not sent yet: check the volume again, then send it once
+    if ours is None:  # not sent yet: check the recovery point (when an earlier run saw it completed), then the volume, then send it once
+        earlier = rec.get("snapshot_seen_in_run") != len(ctx.execution["runs"])  # an earlier apply saw it completed: someone may have deleted it since
+        snapshot = recovery_snapshot(ctx, rid, rec) if earlier else {"State": "completed"}
+        if snapshot is None:
+            return
+        if snapshot.get("State") != "completed":
+            return ctx.move(rid, "failed", "snapshot %s is %s, not completed, so there is no recovery point; the volume is unchanged, plan again" % (
+                rec["snapshot_id"], snapshot.get("State")))
         if check_before_write(ctx, rid, entry, rec, modifications) is None:
             return
         output = ctx.write(rid, "modify_volume", "modification_submitted")

@@ -19,13 +19,18 @@ The served definition is the contract. This file only helps you read it and buil
 }
 ```
 
-Send it as compact JSON, with this command only. Its `jq` check stops the send when the request holds a `TagList`, `Tags` or `tags` key (empty or not), or an `aws.eks.tags` entry other than `{}`. If it stops, remove those keys and run it again; never send without the check.
+Send it as compact JSON, with this command only. It deletes any response file of an earlier send first. Its `jq` check stops the send when the request holds a `TagList`, `Tags` or `tags` key (empty or not), or an `aws.eks.tags` entry other than `{}`: it prints `NOT SENT` and exits 1. Remove those keys and run it again; never send without the check. When `curl` fails, it prints `SEND FAILED` with curl's exit code and exits 1: CloudFix may have received the request, so read the status table before you send it again. Read `response-<finderId>-<n>.json` only when the command exits 0 and printed an HTTP status code.
 
 ```sh
-jq -e '[paths | select(.[-1] | IN("TagList", "Tags", "tags")) | select(. != ["aws", "eks", "tags"])] == [] and ([.aws.eks.tags // {} | .[]] | all(. == {}))' \
-  request-<finderId>-<n>.json >/dev/null && \
-curl -s -o response-<finderId>-<n>.json -w '%{http_code}\n' -X POST -H 'content-type: application/json' \
-  --data-binary @request-<finderId>-<n>.json <base>/api/v3/agent/finders/<finderId>/assessments || echo 'Not sent: the request holds tags, or curl failed.'
+rm -f response-<finderId>-<n>.json
+if jq -e '[paths | select(.[-1] | IN("TagList", "Tags", "tags")) | select(. != ["aws", "eks", "tags"])] == [] and ([.aws.eks.tags // {} | .[]] | all(. == {}))' \
+    request-<finderId>-<n>.json >/dev/null; then
+  curl -sS -o response-<finderId>-<n>.json -w '%{http_code}\n' -X POST -H 'content-type: application/json' \
+    --data-binary @request-<finderId>-<n>.json <base>/api/v3/agent/finders/<finderId>/assessments
+  code=$?; [ "$code" -eq 0 ] || echo "SEND FAILED: curl exit $code. CloudFix may have received the request." >&2; [ "$code" -eq 0 ]
+else
+  echo 'NOT SENT: the request holds a tag key. Remove it and run this again.' >&2; false
+fi
 ```
 
 ## Rules that cause most refusals

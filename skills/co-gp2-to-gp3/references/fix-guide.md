@@ -133,18 +133,18 @@ aws ec2 describe-snapshots --owner-ids self --filters '[{"Name":"tag:cloudfix-ai
 
 ### 7. Wait for the snapshot
 
-Runs: apply, every 15 seconds.
+Runs: apply, every 15 seconds, and again before step 8 in a run that resumes after the snapshot completed.
 
 ```sh
 aws ec2 describe-snapshots --snapshot-ids <snapshot-id> --region <region>
 ```
 
-- Check: `State` is `completed` before the volume is changed; `error` fails the volume, and the run goes on with the other volumes.
+- Check: `State` is `completed` before the volume is changed; `error` fails the volume, and the run goes on with the other volumes. Before step 8 in a resumed run, the snapshot must still exist, be `completed` and be of this volume; otherwise the volume fails, unchanged.
 - Permission: `ec2:DescribeSnapshots`
 
 ### 8. Change the volume to gp3
 
-Runs: apply, after steps 2 and 3 pass again.
+Runs: apply, after steps 7, 2 and 3 pass again.
 
 ```sh
 aws ec2 modify-volume --volume-id <volume-id> --volume-type gp3 --iops <iops> --throughput <throughput> --region <region>

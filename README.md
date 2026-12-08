@@ -13,7 +13,7 @@ Each local package contains `SKILL.md`, `scripts/assess.py` and its complete `re
 | [GP2 to GP3](skills/co-gp2-to-gp3/SKILL.md) | Identify EBS GP2 conversions and calculate proposed settings | Effective-rate estimates can differ from historical per-volume bills; sizing does not establish application performance. |
 | [Unattached EBS volumes](skills/co-ebs-unattached/SKILL.md) | Assess detached volumes for a snapshot, archive and removal proposal | Current cost and modeled archive cost have different evidence; a fallback archive price must remain labelled. |
 | [S3 Intelligent-Tiering](skills/co-s3-intelligent-tiering/SKILL.md) | Assess transitions from Standard and Standard-IA storage | Future tier mix and savings are modeled; missing size or billing history can leave an assessment partial. |
-| [CloudFront compression](skills/co-cloudfront-compression/SKILL.md) | Identify cache behaviors with compression disabled | Technical recommendations only. No monetary savings are claimed, and a configuration finding does not establish traffic or economic relevance. |
+| [CloudFront compression](skills/co-cloudfront-compression/SKILL.md) | Identify cache behaviors with compression disabled | CloudFix's model (65% of a week's downloads) at the AWS list price, labelled as not tracked by CloudFix. Where the model cannot attribute a saving, it is shown as not established. `--economics-mode technical_only` gives the checks alone. |
 | [QuickSight idle users](skills/co-quicksight-idle-users/SKILL.md) | Assess recorded activity, user eligibility and subscription costs | Activity coverage can be incomplete. An effective subscription rate does not prove the saving from removing one user. |
 
 ### The GP2 to GP3 fixer
@@ -34,7 +34,7 @@ Each package contains `SKILL.md` and `references/request.md`, and no script. You
 | [EKS end-of-life versions](skills/co-eks-eol-versions/SKILL.md) | Find EKS clusters that pay or will pay for extended support | The saving is a list-price premium, not a billed amount. |
 | [Aurora I/O-Optimized to Standard](skills/co-aurora-standard/SKILL.md) | Find Aurora clusters that cost less on Standard storage | Costs come from your billing report; without a readable report the resource is not assessed. |
 
-**What leaves your machine:** the AWS records of the assessed resources (IDs, ARNs, settings, metric series, cost figures and the account ID). Tag values are never sent. The agent states this and asks for a yes before the first call, unless your request already agrees. CloudFix keeps no request body; its access log keeps the metadata of each call, which the skill lists. The API is throttled and has limits per call; the definition states them.
+**What leaves your machine:** the AWS records of the assessed resources (IDs, ARNs, settings, metric series, cost figures and the account ID). The Aurora skill also sends the account's list of Aurora global databases and their member cluster ARNs, also of clusters it does not assess: the finder requires the whole list. Tag values are never sent. The agent states this and asks for a yes before the first call, unless your request already agrees. CloudFix keeps no request body; its access log keeps the metadata of each call, which the skill lists. The API is throttled and has limits per call; the definition states them.
 
 ### Try a skill
 
@@ -42,7 +42,7 @@ Start a fresh conversation with an agent that can read the package, access your 
 
 > Read https://github.com/trilogy-ai-group/cloudfix-ai and follow its unattached EBS volumes skill for AWS account ACCOUNT_ID, region REGION, using my existing AWS access. Assess the opportunities and explain estimated savings and limitations. Use my billed rates where my billing access permits, and label every amount that uses AWS list prices. Prepare any proposed change for review, but do not apply changes or merge a PR.
 
-Replace the skill name, account, region and pricing preference. CloudFront defaults to a technical assessment with no savings claim. Read the chosen skill's access and billing requirements before collection; Cost Explorer requests incur AWS charges. Never paste credentials into a conversation.
+Replace the skill name, account, region and pricing preference. CloudFront defaults to CloudFix's model at the AWS list price; ask for `technical_only` for the checks alone. Read the chosen skill's access and billing requirements before collection; Cost Explorer requests incur AWS charges. Never paste credentials into a conversation.
 
 For agents:
 

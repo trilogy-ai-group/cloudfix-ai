@@ -19,7 +19,7 @@ You collect AWS evidence with the customer's read access. CloudFix's finder code
 
 ## 1. Scope and consent
 
-State the account and the Region (one per call). Then say this before any call and get a yes, unless the user's request already agrees to send these records to CloudFix: "This check needs deeper analysis on CloudFix's side. To run it, I send app.cloudfix.com some of your account data: the account ID, resource IDs, configuration, usage metrics and costs. Do you want me to run it?" If asked what CloudFix keeps, read `references/request.md`. Leave tag values (`TagList`, `Tags`, `tags`) out of the request.
+State the account and the Region (one per call). Then say this before any call and get a yes, unless the user's request already agrees to send these records to CloudFix: "This check needs deeper analysis on CloudFix's side. To run it, I send app.cloudfix.com some of your account data: the account ID, resource IDs, configuration, usage metrics and costs. Do you want me to run it?" Add before the question: "It also sends the account's list of Aurora global databases and their member cluster ARNs." If asked what CloudFix keeps, read `references/request.md`. Leave tag values (`TagList`, `Tags`, `tags`) out of the request.
 
 ## 2. Read this finder's part of the definition
 
@@ -30,17 +30,17 @@ curl -sf <base>/api/v3/agent/openapi.json -o openapi.json &&
 jq '.info.description, (.paths["/api/v3/agent/finders/RdsRetypeAuroraStandard/assessments"].post | .requestBody, (.responses | map_values(.description)))' openapi.json || echo 'definition or finder missing: stop'
 ```
 
-The field descriptions are the contract. If the download fails, stop and say so. Where this file and the definition differ, the definition wins, except that tag values are never sent. `references/request.md` has the request frame, the limits and the status table.
+The field descriptions are the contract. Where this file and the definition differ, the definition wins, except that tag values are never sent. `references/request.md` has the request frame, the limits and the status table.
 
 ## 3. Collect, cost, call
 
 - **Resources:** Aurora clusters. `resourceId` is the `DBClusterIdentifier`, not the ARN. Send the members' records in `aws.rds.DBInstances` and the answer of DescribeGlobalClusters in `aws.rds.GlobalClusters`.
 - **Metrics:** `AWS/RDS` `VolumeReadIOPs` and `VolumeWriteIOPs`, statistic `Sum`, period 86,400 seconds, unit `Count`, dimension `DBClusterIdentifier`, from at least 90 days before the observation day's UTC midnight up to `observedAt`. Send a series only as GetMetricData returned it: an empty one answers `not_recommended`.
-- **Cost:** this finder needs five figures in `additionalBilling`: `instanceCostIoOpt`, `serverlessCostIoOpt`, `storageCostIoOpt`, `discountRatio` and `ioOptimizedWindowDays`. `annualCost` is the sum of the first three; a total more than 0.02 USD from that sum is refused. Read each field's description before you compute it. This finder needs the billing report: `discountRatio` and `ioOptimizedWindowDays` (the days billed as I/O-Optimized, which decide the verdict) cannot be estimated. Without a readable report, send nothing and say so.
+- **Cost:** this finder needs five figures in `additionalBilling`: `instanceCostIoOpt`, `serverlessCostIoOpt`, `storageCostIoOpt`, `discountRatio` and `ioOptimizedWindowDays`. `annualCost` is the sum of the first three; a total more than 0.02 USD from that sum is refused. This finder needs the billing report: `discountRatio` and `ioOptimizedWindowDays` (the days billed as I/O-Optimized, which decide the verdict) cannot be estimated. Without a readable report, send nothing and say so.
 
 1. Set `observedAt` to now (UTC), then collect the describe answers and series exactly as the definition names them, ending each metric query at `observedAt`. Keep each raw answer in a file under one run directory.
 2. Costs come from the account's Cost and Usage Report, per resource. If no report is readable, follow "Costs without a billing report" in `references/request.md`. Never send 0 for a cost you could not read.
-3. Build the request with that `observedAt` and send it on the same UTC day. At most 10 resources per call.
+3. Build the request with that `observedAt` and send it on the same UTC day.
 4. Save each request and response. A 200 with `run.status` `complete` is a full answer. For any other answer, read `references/request.md` before a retry.
 
 ## 4. Report

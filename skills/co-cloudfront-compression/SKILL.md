@@ -33,7 +33,7 @@ The output directory holds `assessment.json` (assessment v1: `references/assessm
 
 Exit codes: **0** complete, including rejected distributions and "No distributions found"; **2** partial, some distributions need evidence or a read failed for them (`issues` names the exact next read); **1** failed, identity or the inventory was denied or failed. Report the exit code and `issues` as they are. Never turn a denied read into an empty inventory.
 
-Give the user the report as printed. In `public_prices` a recommended row carries the model estimate; say it is CloudFix's model at list price, not tracked. A passing distribution without a complete download series or price is `needs_evidence` with its next read; traffic never fails a check. Nothing is executed and `execution_status` is always `not_executed`.
+Give the user the report as printed. In `public_prices` a recommended row carries the model estimate; say it is CloudFix's model at list price, not tracked. A failed download or price read makes a passing row `needs_evidence`; a saving the model cannot attribute is not established; traffic never fails a check. `execution_status` is always `not_executed`.
 
 ## 4. Hand off
 
