@@ -19,7 +19,7 @@ You collect AWS evidence with the customer's read access. CloudFix's finder code
 
 ## 1. Scope and consent
 
-State the account and the Region (one per call). Then say this before any call and get a yes, unless the user's request already agrees to send these records to CloudFix: "This check needs deeper analysis on CloudFix's side. To run it, I send app.cloudfix.com some of your account data: the account ID, resource IDs, configuration, usage metrics and costs. Do you want me to run it?" Add before the question: "It also sends the account's list of Aurora global databases and their member cluster ARNs." If asked what CloudFix keeps, read `references/request.md`. Leave tag values (`TagList`, `Tags`, `tags`) out of the request.
+State the account and the Region (one per call). Then say this before any call and get a yes, unless the user's request already agrees to send these records to CloudFix: "This check needs deeper analysis on CloudFix's side. To run it, I send app.cloudfix.com some of your account data: the account ID, resource IDs, configuration, usage metrics and costs. Do you want me to run it?" Add before the question: "It also sends the account's list of Aurora global databases and their member cluster ARNs, selected or not." If asked what CloudFix keeps, read `references/request.md`. Leave tag values (`TagList`, `Tags`, `tags`) out of the request.
 
 ## 2. Read this finder's part of the definition
 
