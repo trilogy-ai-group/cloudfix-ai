@@ -45,6 +45,31 @@ fi
 - **An empty series is a statement.** Send a series with no datapoints only when CloudWatch returned none. Leave out a series that you did not collect.
 - **Limits.** At most 10 resources and 120,000 datapoints per call, and 6 MB per body. The datapoint budget binds first, and a series grows through the UTC day, so count the datapoints of a request before you send it. Split the resources over calls; never resend a body that got a 413.
 
+## gp3 to st1 or sc1: a day without usage data
+
+Missing data is unknown, not zero. The finder reads a day without datapoints as a day without load, so a volume with such a day gets no verdict here. Run this on each `EbsRetypeGp3ToSt1` request before you send it:
+
+```sh
+jq -r 'def secs: sub("\\.[0-9]+"; "") | if endswith("Z") then fromdateiso8601 else (capture("^(?<t>.{19})(?<s>[+-])(?<h>..):?(?<m>..)$") // error("not an ISO 8601 time: " + .)) | (.t + "Z" | fromdateiso8601) - (if .s == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end;
+def day: . - . % 86400;
+. as $r | (.observedAt | secs) as $now
+| (.resources[].resourceId as $id
+   | ([$r.aws.ec2.Volumes[]? | select(.VolumeId == $id)] | first) as $v
+   | (($v.CreateTime // "1970-01-01T00:00:00Z") | secs | day) as $born
+   | [range(1; 15) | ($now | day) - . * 86400 | select(. > $born)] as $need
+   | ($need - ([$r.metrics[]? | select(.Period == 60 and any(.Dimensions[]?; .Value == $id)) | .Timestamps[] | secs | day] | unique)) as $miss
+   | ($v.State == "available") as $detached
+   | select($detached or ($miss | length > 0))
+   | (if $miss | length > 0 then " no usage data on \($miss | length) of the \($need | length) full UTC days of the 60-second window" else "" end) as $gap
+   | "\($id) | not assessed: " + (if $detached then "the volume is detached" + (if $gap == "" then "" else " and has" + $gap end) + "; the unattached-volume check (co-ebs-unattached) covers it"
+                                   else "CloudWatch has" + $gap + ", so a workload peak cannot be excluded" end)),
+  "caveat | No verdict covers \(($now | day) - 15 * 86400 | strftime("%Y-%m-%d")) from 00:00 to \($now | strftime("%H:%M")) UTC: CloudWatch keeps 60-second data for 15 days."' request-EbsRetypeGp3ToSt1-<n>.json
+```
+
+- It prints one line for each volume that has no datapoint, in any of its 60-second series, on a full UTC day of the 60-second window: the 14 days before the observation day, or the days after its creation day for a younger volume. The first day of the window is exempt (see the caveat). A detached volume is always listed.
+- Take each listed volume out of the request: its `resources` entry, its record and its series. Run the command again; send the request only when it lists no volume, and send none that would be empty. If the command prints an error (a time it cannot read), correct the request first: do not send. Do not report a recommendation for a listed volume, also not from an earlier response: report it with the text after its ID.
+- The last line is the caveat. Give it, word for word, with every recommendation you report. CloudWatch keeps 60-second data for 15 days, so the first hours of the window's first day are in no series.
+
 ## Costs
 
 Each cost field's description names the service, the line items, the window and the multiplier. They differ per finder; do not reuse one finder's window for another.
