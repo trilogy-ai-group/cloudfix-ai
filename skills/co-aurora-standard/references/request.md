@@ -19,17 +19,18 @@ The served definition is the contract. This file only helps you read it and buil
 }
 ```
 
-Send it as compact JSON, with this command only. It deletes any response file of an earlier send first. Its `jq` check stops the send when the request holds a `TagList`, `Tags` or `tags` key (empty or not), or an `aws.eks.tags` entry other than `{}`: it prints `NOT SENT` and exits 1. Remove those keys and run it again; never send without the check. When `curl` fails, it prints `SEND FAILED` with curl's exit code and exits 1: CloudFix may have received the request, so read the status table before you send it again. Read `response-<finderId>-<n>.json` only when the command exits 0 and printed an HTTP status code.
+Send it with this command only. It deletes any response file of an earlier send first. Its `jq` check stops the send when the file is not exactly one JSON object, or when the request holds a `TagList`, `Tags` or `tags` key (empty or not), or an `aws.eks.tags` entry other than `{}`: it prints `NOT SENT` and exits 1. Correct the file and run it again; never send without the check. The command sends `sent-<finderId>-<n>.json`, the checked object as `jq` wrote it (compact JSON), never the bytes of your file: keep it as the record of what CloudFix received. When `curl` fails, it prints `SEND FAILED` with curl's exit code and exits 1: CloudFix may have received the request, so read the status table before you send it again. Read `response-<finderId>-<n>.json` only when the command exits 0 and printed an HTTP status code.
 
 ```sh
-rm -f response-<finderId>-<n>.json
-if jq -e '[paths | select(.[-1] | IN("TagList", "Tags", "tags")) | select(. != ["aws", "eks", "tags"])] == [] and ([.aws.eks.tags // {} | .[]] | all(. == {}))' \
-    request-<finderId>-<n>.json >/dev/null; then
+rm -f response-<finderId>-<n>.json sent-<finderId>-<n>.json
+if jq -cs 'if length == 1 and (.[0] | type == "object" and [paths | select(.[-1] | IN("TagList", "Tags", "tags")) | select(. != ["aws", "eks", "tags"])] == [] and ([.aws.eks.tags // {} | .[]] | all(. == {}))) then .[0] else error("refused") end' \
+    request-<finderId>-<n>.json > sent-<finderId>-<n>.json 2>/dev/null; then
   curl -sS -o response-<finderId>-<n>.json -w '%{http_code}\n' -X POST -H 'content-type: application/json' \
-    --data-binary @request-<finderId>-<n>.json <base>/api/v3/agent/finders/<finderId>/assessments
+    --data-binary @sent-<finderId>-<n>.json <base>/api/v3/agent/finders/<finderId>/assessments
   code=$?; [ "$code" -eq 0 ] || echo "SEND FAILED: curl exit $code. CloudFix may have received the request." >&2; [ "$code" -eq 0 ]
 else
-  echo 'NOT SENT: the request holds a tag key. Remove it and run this again.' >&2; false
+  rm -f sent-<finderId>-<n>.json
+  echo 'NOT SENT: the file must hold one JSON object with no tag key. Correct it and run this again.' >&2; false
 fi
 ```
 
@@ -38,11 +39,36 @@ fi
 - **`observedAt`**: set it once, before the first metric query, and end at it every query that runs up to the present. Such a series is refused with a 400 if it ends before `observedAt`; a series whose window ends earlier (for example at the observation day's midnight) keeps that end. It must be on the UTC date of the call, and it must not be later than 5 minutes after the call. An earlier time on the same UTC day is accepted. Do not collect before UTC midnight and send after it.
 - **`resourceId`** has a different form per finder: an ARN for the RDS idle and log-export finders and for EKS, the volume ID for gp3, the `DBClusterIdentifier` for Aurora Standard. Copy it from the describe record; do not build it.
 - **One record per resource, one Region per call.** A request with two records of one identifier is refused. Do not merge describe answers of two Regions.
-- **Cluster members.** For a submitted cluster, `aws.rds.DBInstances` must hold the record of every member that `DBClusterMembers` names. An instance in a cluster is assessed through its cluster, not on its own.
+- **Cluster members.** For the idle-cluster and Aurora Standard finders, `aws.rds.DBInstances` must hold the record of every member that a submitted cluster's `DBClusterMembers` names, and an instance in a cluster is assessed through its cluster, not on its own. The log-export finder is different: it assesses a cluster on its `/aws/rds/cluster/<identifier>/` log groups, and each instance, a cluster member too, on its own `/aws/rds/instance/<identifier>/` log groups. Send a member that exports logs as its own resource, under its `DBInstanceArn`, with the cost of its own log groups; a cluster needs no member records there.
 - **Records as AWS returned them.** Keep the field names and types of the describe answer. An extra field inside a describe record is ignored; an extra key anywhere else in the request is refused. Leave out tag values (`TagList`, `Tags`, and the `tags` of an EKS cluster record).
 - **Metric series as GetMetricData returned them.** One object per namespace, metric, dimensions, statistic and period, with `StartTime` and `EndTime` of the query, and `Timestamps` and `Values` in the same order. Use the exact statistic, period, unit and window that the finder's `metrics` description names. Follow `NextToken` until the series is complete.
 - **An empty series is a statement.** Send a series with no datapoints only when CloudWatch returned none. Leave out a series that you did not collect.
 - **Limits.** At most 10 resources and 120,000 datapoints per call, and 6 MB per body. The datapoint budget binds first, and a series grows through the UTC day, so count the datapoints of a request before you send it. Split the resources over calls; never resend a body that got a 413.
+
+## gp3 to st1 or sc1: a day without usage data
+
+Missing data is unknown, not zero. The finder reads a day without datapoints as a day without load, so a volume with such a day gets no verdict here. Run this on each `EbsRetypeGp3ToSt1` request before you send it:
+
+```sh
+jq -r 'def secs: sub("\\.[0-9]+"; "") | if endswith("Z") then fromdateiso8601 else (capture("^(?<t>.{19})(?<s>[+-])(?<h>..):?(?<m>..)$") // error("not an ISO 8601 time: " + .)) | (.t + "Z" | fromdateiso8601) - (if .s == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end;
+def day: . - . % 86400;
+. as $r | (.observedAt | secs) as $now
+| (.resources[].resourceId as $id
+   | ([$r.aws.ec2.Volumes[]? | select(.VolumeId == $id)] | first) as $v
+   | (($v.CreateTime // "1970-01-01T00:00:00Z") | secs | day) as $born
+   | [range(1; 15) | ($now | day) - . * 86400 | select(. > $born)] as $need
+   | ($need - ([$r.metrics[]? | select(.Period == 60 and any(.Dimensions[]?; .Value == $id)) | .Timestamps[] | secs | day] | unique)) as $miss
+   | ($v.State == "available") as $detached
+   | select($detached or ($miss | length > 0))
+   | (if $miss | length > 0 then " no usage data on \($miss | length) of the \($need | length) full UTC days of the 60-second window" else "" end) as $gap
+   | "\($id) | not assessed: " + (if $detached then "the volume is detached" + (if $gap == "" then "" else " and has" + $gap end) + "; the unattached-volume check (co-ebs-unattached) covers it"
+                                   else "CloudWatch has" + $gap + ", so a workload peak cannot be excluded" end)),
+  "caveat | No verdict covers \(($now | day) - 15 * 86400 | strftime("%Y-%m-%d")) from 00:00 to \($now | strftime("%H:%M")) UTC: CloudWatch keeps 60-second data for 15 days."' request-EbsRetypeGp3ToSt1-<n>.json
+```
+
+- It prints one line for each volume that has no datapoint, in any of its 60-second series, on a full UTC day of the 60-second window: the 14 days before the observation day, or the days after its creation day for a younger volume. The first day of the window is exempt (see the caveat). A detached volume is always listed.
+- Take each listed volume out of the request: its `resources` entry, its record and its series. Run the command again; send the request only when it lists no volume, and send none that would be empty. If the command prints an error (a time it cannot read), correct the request first: do not send. Do not report a recommendation for a listed volume, also not from an earlier response: report it with the text after its ID.
+- The last line is the caveat. Give it, word for word, with every recommendation you report. CloudWatch keeps 60-second data for 15 days, so the first hours of the window's first day are in no series.
 
 ## Costs
 

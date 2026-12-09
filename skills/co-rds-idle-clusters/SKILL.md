@@ -2,7 +2,7 @@
 name: co-rds-idle-clusters
 description: Find idle RDS DB instances and clusters that can be deleted, with CloudFix's own verdict and savings from its RDSCleanupIdleClusters finder. Use when asked which databases are unused or idle, or what removing them would save. You collect the evidence with the customer's read access and send it to CloudFix's Agent API, which runs the finder. No CloudFix account or token.
 metadata:
-  version: "0.1.3"
+  version: "0.1.4"
 ---
 
 # Assess idle RDS instances and clusters

@@ -441,17 +441,29 @@ class Context:
         if sending:
             self.lost(rid, sending["operation"], sending["sent_state"], sending["at"], "the run ended while it was sent", sending.get("command"))
 
+    def expired(self, rid, rec):
+        """Whether the plan expired before this resource's first write; the resource is then stopped. Asked at each resource's first
+        write, not only when the run starts: a run can pass the expiry between two resources, or during a dry run."""
+        if self.command == "apply" and not resource_started(rec) and now() > parse_time(self.plan["expires_at"]):
+            self.move(rid, "stopped", "the plan expired at %s before anything was sent for %s; nothing was sent, plan again" % (self.plan["expires_at"], rid))
+            return True
+        return False
+
     def write(self, rid, step_id, sent_state, **extra):
         """Send one write. Its answer, or None when AWS refused it (the resource is halted). A lost answer, or a server error, moves the
         resource to `sent_state` marked answer_lost and stops the run, so the next run reconciles from AWS before anything is sent again.
         `sending` is saved before the write goes out, so a run killed mid-write is reconciled the same way."""
         rec = self.record(rid)
+        if self.expired(rid, rec):
+            return None
         if rid not in self.dry_runs and not (self.command == "apply" and rec.get("dry_run_passed")):
             stop = dry_run(self, rid)
             if stop:
                 self.halt(rid, stop[0], False, stop[1])
                 return None
         operation = step(step_id)["operation"]
+        if self.expired(rid, rec):  # asked again: the dry run above takes time, and a throttled one is tried again
+            return None
         rec["sending"] = {"operation": operation, "sent_state": sent_state, "at": iso(now()), "command": self.command}
         before = rec.get("write_sent")
         rec["write_sent"] = True  # cleared only when AWS or the CLI refuses the first write: until then a write may have reached AWS, so the plan no longer expires
@@ -662,6 +674,13 @@ def applied(args, plan, digest, path):
     expired = now() > parse_time(plan["expires_at"])
     if expired and (execution is None or not write_started(execution)):  # once a write may have reached AWS, the run resumes after expiry
         raise Refused("the plan expired at %s; make a new plan" % plan["expires_at"])
+    if execution is not None and args.keep_snapshot_days is not None:  # the retention date is set once, with the first approval: another value is refused, never dropped
+        approval = execution.get("approval") or {}
+        until = approval.get("keep_snapshot_until")
+        if until is None or (parse_time(until) - parse_time(approval["recorded_at"])).days != args.keep_snapshot_days:
+            raise Refused("this run was approved %s, and a resumed run keeps that: --keep-snapshot-days %d is not applied. Run apply again %s" % (
+                "with the retention date %s" % until if until else "with no retention date, so cleanup needs its own approval",
+                args.keep_snapshot_days, "with the first value or without the option" if until else "without the option"))
     active = [e[ID_KEY] for e in plan[RESOURCES_KEY] if not e.get("refusal") and not e.get("done")]
     if not active:
         raise Refused("the plan holds nothing to change")

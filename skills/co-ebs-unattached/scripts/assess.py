@@ -131,7 +131,7 @@ class Evidence:
         record = aws(service, operation, params, region, profile)
         self.files.setdefault(file, []).append(record)
         self.write(file)  # ponytail: rewrites the whole file per read; append-only JSON lines if a file ever grows large enough to matter
-        return record, len(self.files[file]) - 1
+        return record, next(index for index, saved in enumerate(self.files[file]) if saved is record)  # its own position: a concurrent read may have appended after it
 
     def pages(self, file, service, operation, params, region, profile=None, token="NextToken"):
         """Every page of one request: (records, failure) with failure {"error", "ref"}, {"missing": request} or None."""
