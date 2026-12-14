@@ -76,6 +76,17 @@ From the cloned `cloudfix-ai` directory, choose the appropriate personal locatio
 
 These commands stop if the destination already exists and include the licence in a new copy. For an upgrade, replace only the previous managed skill directory after checking for local changes, so old development files cannot survive an overlay. The earlier Node executable (`scripts/gp2.cjs`) and the separate `co-gp2-to-gp3-guided` package are retired: `co-gp2-to-gp3` now holds the script and the guided path. If you installed `co-gp2-to-gp3-guided` or the earlier `co-gp2-to-gp3-tool` package, remove that old managed copy after the same check. No product profile file is required.
 
+## Plugin preview
+
+The five Agent API skills above are also packaged as [`cloudfix`](plugins/cloudfix/README.md), an installable plugin. In Claude Code:
+
+```text
+/plugin marketplace add trilogy-ai-group/cloudfix-ai
+/plugin install cloudfix@cloudfix-ai
+```
+
+The plugin carries exact copies of the five Agent API skills, with their `references/` folders, and no code. The five local skills above (`co-cloudfront-compression`, `co-ebs-unattached`, `co-gp2-to-gp3`, `co-quicksight-idle-users`, `co-s3-intelligent-tiering`) are not in the plugin, since each carries an `assess.py` or `fix.py` script; fetch them from this repository instead. Fetching a skill directly, as described above, works the same and needs no installation.
+
 ## Licence
 
 The [CloudFix AI Public Preview License](LICENSE) permits free use to assess and optimize AWS accounts you own or are authorized to manage. Redistribution and offering the package as a hosted service are reserved to the rights holders. This is a source-available preview, not an open-source licence.
