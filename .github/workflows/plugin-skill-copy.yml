@@ -1,0 +1,44 @@
+name: Plugin skill copy
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  identical:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The plugin's skills and licence match the originals
+        run: |
+          # The plugin must carry exactly these five Agent API skills, each an
+          # identical copy of its skills/ original, and no other skill folder.
+          # The code-backed local skills (assess.py/fix.py) stay out of the
+          # plugin until there's a separate call on shipping code publicly.
+          # Assert the folder list first: excluding names from a tree diff
+          # would let a sixth, excluded-by-name skill folder (Markdown only,
+          # so "no code" below would not catch it either) pass unseen.
+          allowed="co-aurora-standard
+          co-eks-eol-versions
+          co-gp3-to-st1
+          co-rds-idle-clusters
+          co-rds-log-exports"
+          actual=$(ls plugins/cloudfix/skills | sort)
+          expected=$(echo "$allowed" | sort)
+          if [ "$actual" != "$expected" ]; then
+            echo "plugins/cloudfix/skills must contain exactly these five skill folders:"
+            echo "$expected"
+            echo "found:"
+            echo "$actual"
+            exit 1
+          fi
+          for name in $allowed; do
+            diff -r "skills/$name" "plugins/cloudfix/skills/$name"
+          done
+          cmp LICENSE plugins/cloudfix/LICENSE
+      - name: The plugin carries no code
+        run: |
+          # Only Markdown, JSON, the licence and the listing icon: no scripts or executables.
+          extra=$(find plugins/cloudfix -type f ! -name '*.md' ! -name '*.json' ! -path plugins/cloudfix/LICENSE ! -path plugins/cloudfix/.claude-plugin/icon.png)
+          if [ -n "$extra" ]; then echo "Files other than Markdown/JSON/icon in the plugin:"; echo "$extra"; exit 1; fi

@@ -1,0 +1,6 @@
+{
+  "name": "cloudfix",
+  "version": "0.2.0",
+  "description": "Assess AWS cost optimization opportunities from your agent, via the CloudFix Agent API.",
+  "author": {"name": "CloudFix"}
+}
