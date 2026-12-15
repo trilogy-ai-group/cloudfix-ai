@@ -12,17 +12,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: The plugin's skills and licence match the originals
         run: |
-          # Every Agent API skill folder under skills/ must have an identical copy
-          # under plugins/cloudfix/skills/, and the plugin must carry no other
-          # skill. The code-backed local skills (assess.py/fix.py) stay out of
-          # the plugin until there's a separate call on shipping code publicly.
-          diff -r \
-            -x co-cloudfront-compression \
-            -x co-ebs-unattached \
-            -x co-gp2-to-gp3 \
-            -x co-quicksight-idle-users \
-            -x co-s3-intelligent-tiering \
-            skills plugins/cloudfix/skills
+          # The plugin must carry exactly these five Agent API skills, each an
+          # identical copy of its skills/ original, and no other skill folder.
+          # The code-backed local skills (assess.py/fix.py) stay out of the
+          # plugin until there's a separate call on shipping code publicly.
+          # Assert the folder list first: excluding names from a tree diff
+          # would let a sixth, excluded-by-name skill folder (Markdown only,
+          # so "no code" below would not catch it either) pass unseen.
+          allowed="co-aurora-standard
+          co-eks-eol-versions
+          co-gp3-to-st1
+          co-rds-idle-clusters
+          co-rds-log-exports"
+          actual=$(ls plugins/cloudfix/skills | sort)
+          expected=$(echo "$allowed" | sort)
+          if [ "$actual" != "$expected" ]; then
+            echo "plugins/cloudfix/skills must contain exactly these five skill folders:"
+            echo "$expected"
+            echo "found:"
+            echo "$actual"
+            exit 1
+          fi
+          for name in $allowed; do
+            diff -r "skills/$name" "plugins/cloudfix/skills/$name"
+          done
           cmp LICENSE plugins/cloudfix/LICENSE
       - name: The plugin carries no code
         run: |
